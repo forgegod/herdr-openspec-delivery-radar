@@ -1,6 +1,8 @@
 // Needs You, Pinned and Done lead the Inbox. The four quieter shelves follow.
 // Settled and snoozed live on the agent's own terminal (`settled=<ms>:<turn>`, `snoozed=<wake ms>`): every mod sees them and they end with it.
 
+import { deliveryClient } from "./delivery-client.js";
+import { deliveryLinks, deliveryPanel } from "./delivery-view.js";
 import { View } from "gpui-kit";
 import { v_flex, InputState, ScrollHandle } from "gpui-base";
 import { checking, agents, terminals, panes, spaces, focused, theme, shared, setShared, setAgentOrder, props, nextCommand, settings, layout, window } from "herdr";
@@ -36,6 +38,7 @@ function inboxVisible({ rail, stack } = sidebarParts(layout()), active = window(
 
 export default class Inbox extends View {
   async close() {
+    this.delivery?.close();
     this.worktrees?.close();
     this.cancelReveal();
     this.listScroll?.release();
@@ -49,11 +52,14 @@ export default class Inbox extends View {
     if (!checking() && props()?.customSnooze) return initCustom(this, cx);
     stopsInit(this, cx);
     this.worktrees = inboxWorktrees();
+    this.delivery = deliveryClient();
+    this.delivery.sync(cx);
     this.listScroll = ScrollHandle.new();
     this.searchScroll = ScrollHandle.new();
     // A menu of its own holds the keyboard off every stop for as long as it's open, and gives it back to the one it opened from.
     // Only while the keyboard's really in it: one left open as the Inbox hid would hold the mode with the keyboard back in the terminal.
-    /** @type {any} */ (this).fs.hold = () => (this.napMenu && this.napKeys.is_focused()) || (this.scopeOpen && this.searching) || this.inlineFocused;
+    /** @type {any} */ (this).fs.hold = () => (this.napMenu && this.napKeys.is_focused()) || (this.scopeOpen && this.searching) || this.inlineFocused
+      || [...this.delivery.hosts.values()].some(state => state.editor?.focused);
     // Each agent's last state, when we saw it set going or come back (ms; 0: before we were watching), the turns
     // it had ended then, and for one that just stopped, when its run started.
     this.changed = readLocal("changes", {});
@@ -104,12 +110,13 @@ export default class Inbox extends View {
     // A Working time is drawn again once it reads differently (`clockAt`, list-view.js).
     // Render says when again each time, so a list hidden meanwhile draws nothing.
     cx.timer.every(1000, (cx) => {
-      const parts = sidebarParts(layout()), inboxMode = parts.stack?.active !== "lists";
+      const parts = sidebarParts(layout()), win = window(), inboxMode = parts.stack?.active !== "lists";
+      this.delivery.sync(cx, parts, win);
       if (props()?.home) {
-        if (inboxMode) this.compute(cx, true, parts);
+        if (inboxMode) this.compute(cx, true, parts, win);
         else this.agentOrder = null;
       }
-      if (this.clockAt <= Date.now() && inboxVisible(parts)) { this.clockAt = Infinity; cx.notify(); }
+      if (this.clockAt <= Date.now() && inboxVisible(parts, win?.active)) { this.clockAt = Infinity; cx.notify(); }
     });
     // The cards' times (5m, 2h) move on by the minute, as T3's do.
     cx.timer.every(60000, (cx) => {
@@ -283,7 +290,7 @@ export default class Inbox extends View {
   forget(cx) { forgetNotice(cx); }
   undo(cx) { return undoNotice(cx); }
 
-  compute(cx, publish = true, parts = sidebarParts(layout())) {
+  compute(cx, publish = true, parts = sidebarParts(layout()), win = window()) {
     const now = Date.now();
     const runs = agents(), all = terminals(), ps = panes(), sp = spaces(), f = focused();
     // `pane:<id>` is a mod card's address, in delivery-radar.rows too. Docked alone, keep the original one-card-per-agentless-tab rule.
@@ -300,7 +307,7 @@ export default class Inbox extends View {
     // As T3's route reveal: an agent brought into view from elsewhere (a key, the picker, its pane) that the space
     // filter hides widens the filter to every space, kept. Not on the first draw, and a filter you pick isn't undone.
     // Only while the Inbox is the mode (or docked alone): moving about in Lists isn't bringing a card into view.
-    const sidebar = parts, { stack } = sidebar, inboxMode = !stack || stack.active === "inbox", active = window()?.active;
+    const sidebar = parts, { stack } = sidebar, inboxMode = !stack || stack.active === "inbox", active = win?.active;
     const routeChanged = this.inView !== undefined && inView !== this.inView;
     const searching = Boolean(this.inline.query), visible = revealVisible(sidebar, active);
     // As in T3, a route reached while search replaces the list waits until the normal rows return.
@@ -399,6 +406,7 @@ export default class Inbox extends View {
 
   render(cx) {
     if (!checking() && props()?.customSnooze) return customView(this);
+    this.delivery.sync(cx);
     const t = theme(), zoom = Number(settings()?.zoom) || 1;
     const model = this.compute(cx, false), { leading: cards, ordered, napRows, inView, inboxMode } = model;
     const tree = v_flex().id("delivery-radar-root").relative().size_full().min_h(0).bg(t.chrome).text_size(14)
@@ -421,9 +429,10 @@ export default class Inbox extends View {
       const actions = inboxActions(this, model), drag = inboxDrag(this, t, model, actions);
       this.publishRows(inboxMode, cards, [...napRows, ...drag.rows], inView, ordered);
       drawn = new Set([...cards, ...napRows, ...drag.rows].map((a) => a.address));
+      model.deliveryLinks = deliveryLinks(this.delivery.hosts, model);
       const rows = inboxRowView(this, t, model, actions, drag);
       const { top, list } = inboxList(this, t, model, drag, rows, cx);
-      drag.root(tree).child(top).child(list);
+      drag.root(tree).child(top).child(list).child(deliveryPanel(this, model, t));
       const ghost = drag.ghost(rows);
       if (ghost) tree.child(ghost);
       rows.flushCheckouts(cx);

@@ -20,6 +20,18 @@ Delivery Radar 是 Herdr App 的侧栏，设计参考了 [T3 Code](https://githu
 
 Delivery Radar 基于 [JinJieBeWater/herdr-t3-inbox](https://github.com/JinJieBeWater/herdr-t3-inbox)，沿用 [Apache-2.0](LICENSE) 许可证。
 
+## Delivery Wikis（交付知识库）
+
+在每台需要监控的主机上安装 `delivery-wiki`。展开收件箱下方的 **Delivery Wikis**，打开对应主机的 **Settings**，添加一个或多个搜索根目录，然后选择 **Save & Refresh**。默认过滤条件为 `*-delivery-wiki`，默认深度为 3（范围 0–64）。深度为 0 时只检查根目录本身。移除全部根目录即可停止轮询该主机。
+
+请使用目标主机上的路径。本机支持文件夹选择器时可用 **Browse**，远程路径请直接输入。在 Windows + WSL 模式下，请直接输入发行版内的路径。由于 Windows 文件夹选择器会返回 Windows 路径，此时会隐藏选择器。如果直接运行命令失败或出现 **CLI not found**，请在 **CLI path**（`cliPath`）中指定该主机上的可执行文件。Windows 上通过 npm 安装时，可填写 `delivery-wiki.cmd` 或其完整路径。自定义安装可填写完整路径，无需添加 shell 参数。
+
+展开知识库即可查看各项目的 **Now、Next、Later、Parked** 数量。**Intake** 汇总新到、待处理、暂挂和待处理笔记，知识库总数涵盖所有项目。普通数字（包括 0）表示准确数量。**4+** 表示已知至少有 4 项。**—** 表示数量未知，或数据不完整且已知小计为零。将鼠标悬停在知识库、项目或数量上可查看详情。**Other bus target** 表示总线消息由另一项目接收，本项目的待处理笔记仍计入总数。
+
+选择项目可聚焦同一主机上正在运行的 Supervisor 或匹配的工作空间。知识库根目录下唯一的 Supervisor 可供多个项目共用，其卡片显示知识库名称。其他匹配的 Supervisor 和 Driver 卡片显示项目键。无法唯一确定目标时不会跳转。
+
+**Refresh** 会重新搜索。视图隐藏时，刷新会推迟到再次可见时执行。**Observed** 显示主机的 UTC 观测时间。**Stale** 表示本地已超过三分钟未收到新数据。主机离线或请求失败时仍可能显示上次的结果。只有偏好设置会持久保存，搜索结果和数量仅保留在内存中，面板不会写入知识库。
+
 ## 安装和迁移
 
 1. 将仓库的 `mods/delivery-radar/` 复制到 Herdr 配置目录下的 `mods/`。Windows 原生版和 Windows 开启 WSL 模式时都使用 `%USERPROFILE%\.config\herdr-app`。在 Linux、macOS 或 WSL2 发行版内直接运行 Herdr 时使用 `~/.config/herdr-app`。

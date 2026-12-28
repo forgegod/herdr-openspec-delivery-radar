@@ -3393,3 +3393,369 @@ test("Settle Undo keeps a deferred return until the current visit ends", () => {
   a.focused = false; f.render(1400);
   assert.deepEqual(cards(f.tree), []);
 });
+
+// fleet-status returns one bus target per vault, even when several projects have notes.
+function fleetData(state = "idle", observed_at_ms = 42) {
+  const vault = "/vault", lanes = { now: 1, next: 2, later: null, parked: 0, contributed: 0 };
+  return {
+    schema_version: 1, observed_at_ms,
+    wikis: [{ vault, alias: "/roots/team-delivery-wiki", projects: [
+      { project: "wiki", lanes, inbox: { incoming: 1, pending: 2, held: 0, pending_notes: 0 }, train: { state }, budget: null },
+      { project: "foo", lanes, inbox: { incoming: null, pending: null, held: null, pending_notes: 4 }, train: null, budget: null },
+    ] }],
+    diagnostics: [
+      { vault, project: "foo", field: "bus", reason: "Other bus target" },
+      { vault, project: "wiki", field: "later", reason: "Missing lane" },
+    ],
+  };
+}
+const fleetResult = data => ({ code: 0, stdout: JSON.stringify(data) });
+const finishFleet = async f => { f.flush(); await new Promise(setImmediate); };
+
+test("delivery settings isolate machines, validate malformed data and persist only preferences", () => {
+  const f = fixture(), { loadDelivery, saveDelivery } = f.context;
+  const defaults = { roots: [], maxDepth: 3, filter: "*-delivery-wiki", cliPath: "delivery-wiki", collapsed: false };
+  assert.deepEqual(kit.plain(loadDelivery(null)), defaults);
+  saveDelivery(null, { roots: [" /r ", 5, "/r"], maxDepth: 0, collapsed: true, ...fleetData() });
+  saveDelivery("local", { roots: ["Z:\\roots"], maxDepth: 64, cliPath: "tool.cmd" });
+  assert.deepEqual(kit.plain(loadDelivery(null)), { ...defaults, roots: ["/r"], maxDepth: 0, collapsed: true });
+  assert.equal(loadDelivery("local").maxDepth, 64);
+  assert.equal(loadDelivery("local").cliPath, "tool.cmd");
+  const key = [...f.data.keys()].find(k => k.endsWith(".null"));
+  assert.deepEqual(JSON.parse(f.data.get(key)), kit.plain(loadDelivery(null)));
+  for (const raw of ["{", "null", "[]", JSON.stringify({ roots: {}, maxDepth: 65, filter: "a/b", cliPath: 2, collapsed: "yes" })]) {
+    f.data.set(key, raw);
+    assert.deepEqual(kit.plain(loadDelivery(null)), defaults);
+  }
+});
+
+test("delivery settings use a local picker only outside Windows WSL and accept literal remote paths", async () => {
+  const calls = [], f = fixture({ pickFolder: async () => "/picked", exec: async (...args) => { calls.push(args); return fleetResult(fleetData()); } });
+  const click = key => { f.render(); f.event(key, "on_click"); f.render(); };
+  click("delivery-local-settings");
+  click("delivery-local-browse"); await finishFleet(f); f.render();
+  assert.ok(texts(f.tree).includes("/picked"));
+  click("delivery-local-remove-0");
+  assert.ok(!texts(f.tree).includes("/picked"));
+  click("delivery-remote-KVM-settings");
+  assert.equal(find(f.tree, "delivery-remote-KVM-browse"), null);
+  const win = f.context.window;
+  f.context.window = Object.assign(() => ({ platform: "windows" }), win);
+  f.context.settings = () => ({ wsl: true });
+  f.render();
+  assert.equal(find(f.tree, "delivery-local-browse"), null);
+  assert.ok(texts(f.tree).includes("Distro path"));
+  const editor = f.mod.delivery.hosts.get(null).editor;
+  editor.root.set_value("/distro root"); click("delivery-local-add");
+  editor.root.set_value("/more"); editor.cliPath.set_value("/bin/custom tool"); editor.filter.set_value("team-*");
+  editor.maxDepth.set_value("65"); click("delivery-local-save");
+  assert.equal(calls.length, 0);
+  editor.maxDepth.set_value("0"); click("delivery-local-save");
+  f.mod.delivery.hosts.get("KVM").editor.root.set_value("D:\\work dir");
+  click("delivery-remote-KVM-save"); await finishFleet(f);
+  assert.deepEqual(kit.plain(calls), [
+    ["/bin/custom tool", ["fleet-status", "--root", "/distro root", "--root", "/more", "--filter", "team-*", "--max-depth", "0", "--json"], { on: null, timeout: 10000 }],
+    ["delivery-wiki", ["fleet-status", "--root", "D:\\work dir", "--filter", "*-delivery-wiki", "--max-depth", "3", "--json"], { on: "KVM", timeout: 10000 }],
+  ]);
+  assert.ok(![...f.data.values()].some(s => s.includes("team-delivery-wiki")));
+});
+
+test("delivery batches per host, coalesces requests, queues discovery and rejects obsolete or closed completions", async () => {
+  const calls = [], f = fixture({ exec: (cmd, args, opts) => new Promise(resolve => calls.push({ cmd, args, opts, resolve })) });
+  const client = f.mod.delivery, local = client.hosts.get(null), remote = client.hosts.get("KVM");
+  for (const host of client.hosts.keys()) client.configure(host, { roots: ["/r"] }, f.cx);
+  f.flush(); client.refresh(null, f.cx); f.flush();
+  assert.equal(calls.length, 2);
+  const data = fleetData("held");
+  data.wikis.push({ vault: "/second", alias: "/second", projects: [] });
+  calls[0].resolve(fleetResult(data)); await finishFleet(f);
+  assert.equal(remote.busy, "discovery");
+  f.now += 15000; f.tick(); f.flush();
+  assert.deepEqual(kit.plain(calls[2].args), ["fleet-status", "--vault", "/vault", "--vault", "/second", "--json"]);
+  assert.deepEqual(kit.plain(calls[2].opts), { on: null, timeout: 6000 });
+  for (let i = 0; i < 3; i++) client.refresh(null, f.cx);
+  assert.equal(calls.length, 3);
+  calls[2].resolve(fleetResult(data)); await finishFleet(f); f.flush();
+  assert.equal(calls[3].args[1], "--root");
+  client.configure(null, { roots: ["/new"] }, f.cx);
+  assert.equal(local.snapshot, null);
+  calls[3].resolve(fleetResult(data)); await finishFleet(f); f.flush();
+  assert.equal(local.snapshot, null);
+  assert.equal(calls[4].args[2], "/new");
+  await f.mod.close();
+  calls[4].resolve(fleetResult(data)); calls[1].resolve(fleetResult(data)); await finishFleet(f);
+  assert.equal(local.snapshot, null); assert.equal(remote.snapshot, null);
+  assert.equal(client.hosts.size, 0);
+});
+
+test("delivery checks startup, visibility at scheduling and launch, resume, idle and five-minute discovery", async () => {
+  let visible = false, checking = false, hidden = false, online = true, f;
+  const calls = []; f = fixture({
+    localStorage: { getItem: key => key === "delivery.preferences." + JSON.stringify("KVM") ? '{"roots":["/r"]}' : null, setItem() {} },
+    window: () => ({ visible, active: false }), checking: () => checking,
+    machines: () => [{ name: "KVM", layout: online ? "ready" : "unavailable" }],
+    layout: () => ({ id: "sidebar", hidden: f?.hidden, children: [{ id: "sidebar-lists", hidden, active: f?.mode }] }),
+    exec: async (_, args) => { calls.push(args[1]); return fleetResult(fleetData()); },
+  });
+  const client = f.mod.delivery, state = client.hosts.get("KVM");
+  await finishFleet(f);
+  const tick = async ms => { f.now += ms; f.tick(); await finishFleet(f); };
+  client.refresh("KVM", f.cx); await tick(1000);
+  visible = true; checking = true; await tick(1000);
+  checking = false; hidden = true; await tick(1000);
+  hidden = false; f.hidden = true; await tick(1000);
+  f.hidden = false; f.mode = "lists"; await tick(1000);
+  assert.equal(calls.length, 0); assert.ok(!state.busy);
+  f.mode = "inbox"; f.tick(); visible = false; await finishFleet(f);
+  assert.equal(calls.length, 0);
+  visible = true; await tick(0);
+  assert.deepEqual(calls, ["--root"]);
+  await tick(59999); assert.equal(calls.length, 1);
+  await tick(1); assert.equal(calls[1], "--vault");
+  visible = false; await tick(1000); visible = true; await tick(1000);
+  assert.equal(calls[2], "--vault");
+  online = false; await tick(60000); assert.equal(state.online, false);
+  assert.equal(calls.length, 3);
+  online = true; await tick(178000); assert.equal(calls[3], "--root");
+  visible = false; client.refresh("KVM", f.cx); await tick(1);
+  visible = true; await tick(1); assert.equal(calls[4], "--root");
+});
+
+test("delivery isolates bad responses, labels missing CLI, retains stale evidence on timeout and recovers", async () => {
+  let result = fleetResult(fleetData("running", 0));
+  const f = fixture({ exec: async (_, args, { on }) => {
+    if (on) throw Error("spawn delivery-wiki ENOENT");
+    if (result instanceof Error) throw result;
+    return result;
+  } });
+  const client = f.mod.delivery, local = client.hosts.get(null);
+  for (const host of client.hosts.keys()) client.configure(host, { roots: ["/r"] }, f.cx);
+  await finishFleet(f); f.render();
+  assert.ok(texts(f.tree).some(s => /CLI not found.*Settings/.test(s)));
+  const first = local.snapshot;
+  assert.equal(first.received_at_ms, f.now);
+  const bad = fleetData(); bad.wikis[0].projects[0].lanes.now = "0";
+  for (result of [{ code: 0, stdout: "{" }, fleetResult({ ...fleetData(), schema_version: 2 }), fleetResult(bad), Error("timeout")]) {
+    f.now += 15000; f.tick(); await finishFleet(f);
+    assert.equal(local.snapshot, first); assert.ok(local.error);
+  }
+  f.render(first.received_at_ms + 179999); assert.equal(local.stale, false);
+  f.render(first.received_at_ms + 180000); assert.ok(texts(f.tree).some(s => /Stale · Observed 1970/.test(s)));
+  result = fleetResult(fleetData("idle", 4102444800000)); await finishFleet(f); f.render();
+  assert.equal(local.error, null); assert.equal(local.stale, false);
+  assert.ok(texts(f.tree).some(s => /Observed 2100/.test(s)));
+  f.render(f.now + 180000); assert.equal(local.stale, true);
+});
+
+test("wiki and project intake share exact totals, lower bounds and diagnostic precedence", () => {
+  const { deliveryIntake, deliveryReason } = fixture().context;
+  const { wikis: [wiki], diagnostics } = fleetData(), [target, other] = wiki.projects;
+  assert.equal(deliveryIntake(wiki, diagnostics).label, "7+");
+  assert.equal(deliveryIntake(wiki, diagnostics, [target]).label, "3");
+  const lower = deliveryIntake(wiki, diagnostics, [other]);
+  assert.equal(lower.label, "4+");
+  assert.match(lower.tooltip, /incoming Other bus target.*held Other bus target.*pending_notes 4/);
+  other.inbox.pending_notes = 0;
+  assert.equal(deliveryIntake(wiki, diagnostics, [other]).label, "—");
+  other.inbox.pending_notes = null;
+  diagnostics.push({ vault: wiki.vault, project: "foo", field: "records_root", reason: "No records" });
+  const missing = deliveryIntake(wiki, diagnostics, [other]);
+  assert.equal(missing.label, "—"); assert.match(missing.tooltip, /No records/);
+  for (const p of wiki.projects) for (const key in p.inbox) p.inbox[key] = 0;
+  assert.equal(deliveryIntake(wiki, diagnostics).label, "0");
+  const reason = key => deliveryReason(diagnostics, wiki.vault, "wiki", key);
+  assert.equal(reason("pending"), "Unavailable");
+  const add = (field, project = null) => diagnostics.unshift({ vault: wiki.vault, project, field, reason: field + " failed" });
+  add("bindings"); assert.equal(reason("pending_notes"), "bindings failed");
+  add("bus"); assert.equal(reason("incoming"), "bus failed");
+  add("pending", "wiki"); assert.equal(reason("held"), "pending failed");
+  add("held", "wiki"); assert.equal(reason("held"), "held failed"); assert.equal(reason("pending"), "pending failed");
+  add("records_root", "wiki"); assert.equal(reason("pending_notes"), "records_root failed");
+  add("pending_notes", "wiki"); assert.equal(reason("pending_notes"), "pending_notes failed");
+});
+
+test("delivery role recognition and ordered project association are host and component scoped", () => {
+  const { deliveryMatch } = fixture().context, { wikis } = fleetData();
+  const driver = { role: "driver" }, supervisor = { role: "supervisor" };
+  const match = (fields, space = {}, list = wikis) => deliveryMatch({ machine: null, labels: driver, ...fields }, space, null, list);
+  assert.equal(match({ cwd: "/vault/projects/foo/sub", labels: { ...driver, project: "wiki" } }).project, "foo");
+  assert.equal(match({ cwd: "/vault/projects/food" }), null);
+  assert.equal(match({ cwd: "/vault2/projects/foo" }), null);
+  assert.equal(match({ cwd: "/vault/projects/foo", machine: "remote" }), null);
+  assert.equal(match({ labels: { project: "foo", change: "wiki-something-01abc" }, name: "work_DRIVER-2", cwd: "/product" }, { name: "wiki" }).project, "foo");
+  for (const name of ["driver supervisor", "driverless", "driver-driver", "work"]) {
+    assert.equal(match({ name, labels: { project: "foo", change: "supervisor" } }), null);
+  }
+  assert.equal(match({ name: "driver", labels: { change: "wiki" }, cwd: "/product" }), null);
+  assert.equal(match({ name: "SUPERVISOR", labels: {}, cwd: "/vault" }), null);
+  assert.equal(match({ name: "driver", labels: {}, title: "foo" }, { name: "wiki" }), null);
+  assert.equal(match({ tab: "t" }, { tabs: [{ id: "t", title: "foo" }] }).project, "foo");
+  assert.equal(match({ cwd: "/product" }, { name: "foo" }).project, "foo");
+  assert.equal(match({ title: "foo" }, {}, [...wikis, { ...wikis[0], vault: "/another" }]), null);
+  assert.equal(match({ cwd: "/vault/", labels: supervisor }).project, null);
+  assert.equal(match({ cwd: "/vault" }), null);
+  wikis[0].projects.pop();
+  assert.equal(match({ cwd: "/vault" }).project, "wiki");
+  assert.equal(match({ cwd: "/vault/other" }), null);
+});
+
+test("delivery cards and navigation share unambiguous in-memory links, including shared root Supervisors", () => {
+  const spaces = [{ id: "s1", name: "One", tabs: [], machine: null }];
+  let executions = 0;
+  const f = fixture({ spaces: () => spaces, exec: () => { executions++; } });
+  const state = f.mod.delivery.hosts.get(null);
+  state.snapshot = { ...fleetData(), received_at_ms: f.now };
+  const add = (id, fields) => { f.add(id); Object.assign(f.terms.at(-1), { machine: null }, fields); };
+  add("S", { cwd: "/vault", labels: { role: "supervisor" } });
+  add("D", { cwd: "/external", name: "Driver", labels: { project: "foo", change: "wiki-something-01abc" } });
+  add("U", { cwd: "/external", name: "Driver", labels: { change: "foo" } });
+  f.render();
+  assert.ok(holding(find(f.tree, "card-S"), "team-delivery-wiki"));
+  assert.ok(holding(find(f.tree, "card-D"), "foo"));
+  assert.equal(holding(find(f.tree, "card-U"), "foo"), null);
+  const wiki = "delivery-local-wiki-0", row = wiki + "-project-1";
+  assert.ok(texts(f.tree).includes("▾ team-delivery-wiki · Intake 7+ ⚠"));
+  assert.ok(texts(find(f.tree, row)).includes("foo · Intake 4+"));
+  assert.ok(texts(find(f.tree, row)).includes("Incoming —  Pending —  Held —  Notes 4"));
+  assert.ok(texts(find(f.tree, row)).includes("Now 1  Next 2  Later —  Parked 0"));
+  assert.ok(kit.walk(find(f.tree, row)).some(n => n.style.tooltip?.[0].includes("Other bus target")));
+  assert.ok(kit.walk(find(f.tree, wiki + "-project-0")).some(n => n.style.tooltip?.[0].includes("Missing lane")));
+  f.event(row, "on_click");
+  assert.deepEqual(kit.plain(f.calls.pop()), ["agent.focus", { terminal: "S" }]);
+  add("S2", { cwd: "/vault", labels: { role: "supervisor" } }); f.render();
+  assert.equal(holding(find(f.tree, "card-S"), "team-delivery-wiki"), null);
+  assert.equal(find(f.tree, wiki + "-project-0").handlers.on_click, undefined);
+  f.event(row, "on_click");
+  assert.deepEqual(kit.plain(f.calls.pop()), ["space.select", { id: "s1" }]);
+  spaces.push({ id: "s2", machine: null, name: "foo", tabs: [] }); f.render();
+  assert.equal(find(f.tree, row).handlers.on_click, undefined);
+  f.terms[0].cwd = "/vault/projects/foo"; f.render(); f.event(row, "on_click");
+  assert.deepEqual(kit.plain(f.calls.pop()), ["agent.focus", { terminal: "S" }]);
+  f.event(wiki, "on_click"); f.render(); assert.equal(find(f.tree, row), null);
+  f.event("delivery-local", "on_click"); f.render(); assert.equal(find(f.tree, wiki), null);
+  assert.equal(f.context.loadDelivery(null).collapsed, true);
+  assert.equal(executions, 0);
+});
+
+test("bounded Delivery Wikis stay outside list placement, reveal indices and search", () => {
+  const f = fixture(), data = fleetData();
+  f.add("A").focused = true; f.add("B", "working"); f.mod.listH = 600;
+  data.wikis = Array.from({ length: 20 }, (_, i) => ({ ...data.wikis[0], vault: "/vault" + i }));
+  f.mod.delivery.hosts.get(null).snapshot = { ...data, received_at_ms: f.now };
+  f.render();
+  const panel = find(f.tree, "delivery-wikis");
+  assert.deepEqual(panel.style.max_h, [180]); assert.ok(panel.style.overflow_y_scroll);
+  assert.equal(find(find(f.tree, "inbox-list"), "delivery-wikis"), null);
+  assert.ok(find(panel, "delivery-local-wiki-19-project-1"));
+  const measure = () => {
+    f.mod.requestReveal("A", f.cx); f.render();
+    const index = f.reveals.at(-1);
+    assert.ok(find(inboxChildren(f.tree)[index], "card-A"));
+    return { index, count: inboxChildren(f.tree).length, positions: [...f.mod.motion.at].map(([key, p]) => [key, p.y]) };
+  };
+  const expanded = measure();
+  f.event("delivery-toggle", "on_click"); f.render(); assert.deepEqual(measure(), expanded);
+  f.event("delivery-toggle", "on_click"); f.mod.listH = 450; f.render();
+  assert.equal(f.mod.motion.at.get("m:working").y, 450 - 8 - 33);
+  assert.equal(f.mod.motion.at.get("A").y, new Map(expanded.positions).get("A"));
+  f.mod.inline.query = "A"; f.render(); assert.equal(find(f.tree, "delivery-wikis"), null);
+});
+
+test("delivery starts from saved roots, avoids empty snapshots and stops when roots are removed", async () => {
+  const calls = [];
+  const f = fixture({
+    localStorage: { getItem: key => key === "delivery.preferences.null" ? '{"roots":["/root"]}' : null, setItem() {} },
+    exec: async (_, args) => { calls.push(args[1]); return fleetResult({ ...fleetData(), wikis: [], diagnostics: [] }); },
+  });
+  await finishFleet(f);
+  assert.deepEqual(calls, ["--root"]);
+  f.render(f.now + 60000); await finishFleet(f);
+  assert.ok(texts(f.tree).includes("No wikis found"));
+  assert.equal(calls.length, 1);
+  f.render(f.now + 240000); await finishFleet(f);
+  assert.deepEqual(calls, ["--root", "--root"]);
+  f.mod.delivery.configure(null, { roots: [] }, f.cx);
+  f.render(f.now + 300000); await finishFleet(f);
+  assert.equal(calls.length, 2);
+  assert.equal(f.mod.delivery.hosts.get(null).snapshot, null);
+});
+
+test("delivery settings hold keyboard mode only while an open input has focus", () => {
+  const f = fixture();
+  f.render();
+  for (const close of ["settings", "save"]) {
+    f.event("delivery-local-settings", "on_click"); f.render();
+    const editor = f.mod.delivery.hosts.get(null).editor;
+    for (const key of ["root", "filter", "maxDepth", "cliPath"]) {
+      editor[key].heard.focus({}, f.cx);
+      assert.ok(f.mod.fs.hold());
+      editor[key].heard.blur({}, f.cx);
+      assert.ok(!f.mod.fs.hold());
+    }
+    editor.root.heard.focus({}, f.cx);
+    f.event("delivery-local-" + close, "on_click"); f.render();
+    assert.ok(!f.mod.fs.hold());
+  }
+});
+
+test("delivery keeps local discovery ready even with an unavailable local layout", async () => {
+  const calls = [];
+  const f = fixture({
+    machines: () => [{ name: null, layout: "unavailable" }],
+    exec: async (_, args, options) => { calls.push([options.on, args[1]]); return fleetResult(fleetData()); },
+  });
+  f.mod.delivery.configure(null, { roots: ["/root"] }, f.cx);
+  await finishFleet(f);
+  assert.deepEqual(calls, [[null, "--root"]]);
+});
+
+test("delivery distinguishes a missing CLI from failures inside the CLI", async () => {
+  const missing = "CLI not found · Check CLI path in Settings";
+  for (const [result, expected, cliPath = "custom-tool"] of [
+    [{ code: 127 }, missing],
+    [Object.assign(Error("launch failed"), { code: "ENOENT" }), missing],
+    [Error("spawn custom-tool ENOENT"), missing],
+    [Error('Failed to start "/my tools/wiki": No such file or directory'), missing, "/my tools/wiki"],
+    [Error('Failed to start "delivery-wiki": program not found'), missing, "delivery-wiki"],
+    [Error("Failed to start delivery-wiki: The system cannot find the file specified"), missing, "delivery-wiki"],
+    [Error("spawn other-tool ENOENT"), "spawn other-tool ENOENT"],
+    [{ code: 1, stderr: "Cannot find module config" }, "Cannot find module config"],
+    [{ code: 1, stderr: "spawn custom-tool ENOENT" }, "spawn custom-tool ENOENT"],
+  ]) {
+    const f = fixture({ exec: async () => { if (result instanceof Error) throw result; return result; } });
+    f.mod.delivery.configure(null, { roots: ["/root"], cliPath }, f.cx);
+    await finishFleet(f);
+    assert.equal(f.mod.delivery.hosts.get(null).error, expected);
+  }
+});
+
+test("delivery folds Windows drive and UNC paths but respects POSIX case", () => {
+  const { deliveryMatch } = fixture().context, { wikis } = fleetData();
+  const match = (vault, cwd) => deliveryMatch({ machine: null, cwd, labels: { role: "driver" } },
+    {}, null, [{ ...wikis[0], vault }]);
+  assert.equal(match("c:\\Work\\vault", "C:\\work\\Vault\\Projects\\FOO").project, "foo");
+  assert.equal(match("\\\\Server\\Share", "//server/share/projects/foo").project, "foo");
+  assert.equal(match("/tmp/Vault", "/tmp/vault/projects/foo"), null);
+});
+
+test("delivery infers hosts for local cards, space and Supervisor focus, and remote addresses", () => {
+  const spaces = [{ id: "s1", name: "One", tabs: [] }];
+  const f = fixture({ spaces: () => spaces });
+  for (const host of [null, "KVM"]) f.mod.delivery.hosts.get(host).snapshot = { ...fleetData(), received_at_ms: f.now };
+  f.add("A");
+  Object.assign(f.terms[0], { cwd: "/vault/projects/foo", labels: { role: "driver" } });
+  const row = "delivery-local-wiki-0-project-1";
+  f.render();
+  assert.ok(holding(find(f.tree, "card-A"), "foo"));
+  f.event(row, "on_click");
+  assert.deepEqual(kit.plain(f.calls.pop()), ["space.select", { id: "s1" }]);
+  f.terms[0].labels.role = "supervisor";
+  f.render(); f.event(row, "on_click");
+  assert.deepEqual(kit.plain(f.calls.pop()), ["agent.focus", { terminal: "A" }]);
+
+  const terminal = { ...f.terms[0], address: "KVM/t1" };
+  const links = f.context.deliveryLinks(f.mod.delivery.hosts, { all: [terminal], every: [], sp: [] });
+  assert.equal(links.get(terminal.address).wiki, f.mod.delivery.hosts.get("KVM").snapshot.wikis[0]);
+  assert.equal(f.context.resolveAgentContext(terminal, { machine: "KVM" }, links).label, "foo");
+  assert.equal(f.context.resolveAgentContext(terminal, spaces[0], links), null);
+});

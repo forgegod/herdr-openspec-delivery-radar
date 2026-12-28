@@ -1,3 +1,4 @@
+import { deliveryPill } from "./delivery-view.js";
 import { descendants, kidStatus, ownStatus, subAgents, treeStatus } from "./tree.js";
 
 // The settled tail opens on this many, then grows by MORE.
@@ -18,8 +19,10 @@ const BUSY = new Set(["working", "blocked"]);
 const byAddress = (x, y) => x.address.localeCompare(y.address);
 const byRecent = (x, y) => y.since - x.since || byAddress(x, y);
 /** @returns {null | {label: string, tone?: string, accessibilityLabel?: string}} */
-export function resolveAgentContext(terminal, space) {
-  return null;
+export function resolveAgentContext(terminal, space, links) {
+  const link = terminal && links?.get(terminal.address);
+  if (!link || (space?.machine ?? null) !== link.machine) return null;
+  return deliveryPill(link);
 }
 
 // Takes each agent's state as working, blocked or idle (done counts as idle: looking at it isn't news).
