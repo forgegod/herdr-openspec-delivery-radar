@@ -94,7 +94,7 @@ export function inboxRowView(view, t, model, actions, drag) {
 
   // `ghost`: the copy that follows the pointer, drawn without handlers or ids the list already uses.
   const addContext = (a) => el => {
-    const info = resolveAgentContext(model.term.get(a.address), sp.find(s => s.id === a.space));
+    const info = resolveAgentContext(model.term.get(a.address), sp.find(s => s.id === a.space), model.deliveryLinks);
     if (!info) return el;
     return el.child(div().rounded(6).px(5).text_size(11).truncate().bg(t.selected).text_color(t[info.tone] ?? t.muted)
       .accessibility_label(info.accessibilityLabel ?? info.label).child(info.label));

@@ -18,6 +18,18 @@ The shared list `t3.pins` controls pin membership and order. Live terminals pers
 
 Delivery Radar is derived from [JinJieBeWater/herdr-t3-inbox](https://github.com/JinJieBeWater/herdr-t3-inbox) under [Apache-2.0](LICENSE).
 
+## Delivery Wikis
+
+Install `delivery-wiki` on each host you want to monitor. Below the Inbox, open **Delivery Wikis**, choose **Settings** for that host, add one or more search roots and select **Save & Refresh**. The default filter is `*-delivery-wiki` and the default depth is 3 (0–64). Depth 0 checks the root itself. Remove all roots to stop polling that host.
+
+Use paths as the host sees them. **Browse** uses the local picker when available. Enter remote paths directly. On Windows with WSL, enter a plain distro path. The Windows folder picker is hidden because it returns Windows paths. If the bare command fails or **CLI not found** appears, set **CLI path** (`cliPath`) to the executable on that host. For a Windows npm shim, specify `delivery-wiki.cmd` or its full path. Custom installations can use a full executable path, without shell arguments.
+
+Expand a wiki to see each project's **Now**, **Next**, **Later** and **Parked** lanes. **Intake** adds incoming, pending, held and pending notes. The wiki total covers all its projects. A plain number is exact, including zero. **4+** means at least four known items. **—** means a count is unavailable or the known subtotal is zero with missing data. Hover over the wiki, project or counts for details. **Other bus target** means another project receives the bus items. This project's notes still count.
+
+Select a project to focus its live Supervisor or a matching space on the same host. A single Supervisor at a shared wiki root can serve several projects. Its card shows the wiki name. Other matched Supervisor and Driver cards show the project key. Ambiguous targets stay inactive.
+
+**Refresh** repeats discovery. Hidden views defer refresh until visible. **Observed** shows the host timestamp in UTC. **Stale** means three minutes have passed since local receipt. An offline host or failed request can leave its last reading visible. Only preferences persist. Discovery and counts stay in memory, and the panel never writes to the wikis.
+
 ## Installation and migration
 
 1. Copy the repository's `mods/delivery-radar/` into `mods/` under the Herdr configuration directory. Windows uses `%USERPROFILE%\.config\herdr-app` even in Windows + WSL mode. Linux, macOS and Herdr running directly inside WSL2 use `~/.config/herdr-app`.

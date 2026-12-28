@@ -1,0 +1,131 @@
+import { checking, exec, layout, machines, window } from "herdr";
+import { sidebarParts } from "./sidebar.js";
+import { loadDelivery, saveDelivery } from "./delivery-settings.js";
+
+const DISCOVERY_TIMEOUT_MS = 10_000, SNAPSHOT_TIMEOUT_MS = 6_000;
+const STALE_AFTER_MS = 180_000;
+export const intakeFields = ["incoming", "pending", "held", "pending_notes"];
+export const laneFields = ["now", "next", "later", "parked"];
+
+export function deliveryStale(snapshot, now) {
+  return snapshot && now - snapshot.received_at_ms >= STALE_AFTER_MS;
+}
+
+function parseFleet(stdout) {
+  const data = JSON.parse(stdout);
+  const name = s => typeof s === "string" && s.trim().length > 0;
+  const count = v => v === null || (Number.isSafeInteger(v) && v >= 0);
+  const validProject = p => name(p?.project) && intakeFields.every(k => count(p.inbox?.[k]))
+    && laneFields.every(k => count(p.lanes?.[k])) && (p.train == null || name(p.train.state));
+  const unique = (rows, key) => new Set(rows.map(row => row[key])).size === rows.length;
+  const validWiki = w => name(w?.vault) && name(w.alias) && Array.isArray(w.projects)
+    && w.projects.every(validProject) && unique(w.projects, "project");
+  if (data?.schema_version !== 1 || !Number.isSafeInteger(data.observed_at_ms) || Math.abs(data.observed_at_ms) > 8.64e15
+    || !Array.isArray(data.wikis) || !data.wikis.every(validWiki) || !unique(data.wikis, "vault")
+    || !Array.isArray(data.diagnostics) || !data.diagnostics.every(d => name(d?.vault) && (d.project === null || name(d.project))
+      && name(d.field) && name(d.reason))) throw new Error("Invalid fleet-status response");
+  return { ...data, received_at_ms: Date.now() };
+}
+
+function deliveryVisible(parts = sidebarParts(layout()), win = window()) {
+  if (checking() || win?.visible === false) return false;
+  const { rail, stack } = parts;
+  return !rail?.hidden && !stack?.hidden && stack?.active !== "lists";
+}
+
+function deliveryError(error) {
+  const message = String(error?.message ?? error);
+  return /ENOENT|not found|no such file|cannot find|not installed/i.test(message) || error?.code === "ENOENT"
+    ? "CLI not found · Check CLI path in Settings" : message;
+}
+
+export function deliveryClient() {
+  const hosts = new Map();
+  let closed = false;
+  function reset(state, prefs) {
+    Object.assign(state, { prefs, snapshot: null, vaults: [], error: null, discoveryAt: 0, snapshotAt: Infinity,
+      folded: new Set(), stale: false });
+  }
+
+  function launch(state, cx, discover) {
+    const { host, prefs, vaults } = state;
+    const args = discover
+      ? ["fleet-status", ...prefs.roots.flatMap(r => ["--root", r]), "--filter", prefs.filter, "--max-depth", String(prefs.maxDepth), "--json"]
+      : ["fleet-status", ...vaults.flatMap(v => ["--vault", v]), "--json"];
+    state.busy = discover ? "discovery" : "snapshot";
+    const generation = state.generation;
+    const current = () => !closed && generation === state.generation;
+    cx.spawn(async cx => {
+      try {
+        if (!current() || !deliveryVisible() || !state.online) return;
+        if (discover) state.discoveryAt = Date.now() + 300_000;
+        const result = await exec(prefs.cliPath, args, { on: host, timeout: discover ? DISCOVERY_TIMEOUT_MS : SNAPSHOT_TIMEOUT_MS });
+        if (!current()) return;
+        if (result.code !== 0) throw new Error(result.code === 127 ? "CLI not found" : result.stderr || "fleet-status failed (" + result.code + ")");
+        const data = parseFleet(result.stdout);
+        if (discover) state.vaults = data.wikis.map(w => w.vault);
+        else {
+          // Explicit --vault returns the canonical path as alias. Keep the discovery name.
+          const aliases = new Map(state.snapshot.wikis.map(w => [w.vault, w.alias]));
+          for (const wiki of data.wikis) wiki.alias = aliases.get(wiki.vault) ?? wiki.alias;
+        }
+        state.snapshot = data;
+        state.error = null;
+      } catch (error) {
+        if (current()) {
+          state.error = deliveryError(error);
+          if (discover) state.discoveryAt = Math.min(state.discoveryAt, Date.now() + 60_000);
+        }
+      } finally {
+        state.busy = false;
+        if (current()) {
+          const active = state.snapshot?.wikis.some(w => w.projects.some(p => ["running", "held"].includes(p.train?.state)));
+          state.snapshotAt = Date.now() + (active ? 15_000 : 60_000);
+        }
+        if (!closed) { sync(cx); cx.notify(); }
+      }
+    });
+  }
+
+  // The Inbox's existing second tick and render detect visibility changes. No hidden polling timer.
+  function sync(cx, parts, win) {
+    if (closed) return;
+    const visible = deliveryVisible(parts, win), now = Date.now();
+    const available = new Map([[null, true]]);
+    if (!checking()) for (const m of machines()) available.set(m.name, m.layout === "ready");
+    for (const host of available.keys()) if (!hosts.has(host)) {
+      const state = { host, generation: 0 };
+      reset(state, loadDelivery(host));
+      hosts.set(host, state);
+    }
+    for (const state of hosts.values()) {
+      const online = available.get(state.host) === true;
+      const stale = Boolean(deliveryStale(state.snapshot, now));
+      if (state.stale !== stale || (state.online !== undefined && state.online !== online)) cx.notify();
+      state.stale = stale;
+      state.online = online;
+      const enabled = visible && online && state.prefs.roots.length > 0;
+      if (enabled && !state.enabled) state.snapshotAt = 0;
+      state.enabled = enabled;
+      if (!enabled || state.busy) continue;
+      const discover = now >= state.discoveryAt;
+      if (discover || (state.vaults.length && now >= state.snapshotAt)) launch(state, cx, discover);
+    }
+  }
+
+  return {
+    hosts, sync,
+    configure(host, value, cx) {
+      const state = hosts.get(host);
+      state.generation++;
+      reset(state, saveDelivery(host, value));
+      sync(cx);
+    },
+    refresh(host, cx) {
+      const state = hosts.get(host);
+      if (state.busy !== "discovery" || !deliveryVisible()) state.discoveryAt = 0;
+      sync(cx);
+    },
+    close() { closed = true; hosts.clear(); },
+  };
+}
