@@ -18,7 +18,10 @@ export function inboxActions(view, model) {
   const pinRow = (a, cx, order = null) => {
     const fresh = !pinList().includes(a.address);
     pin(a.address, () => { if (napUntil(a)) wake(a, cx); }, order);
-    if (settledAt(a)) unsettle(a, cx);
+    if (settledAt(a)) {
+      away(a, cx);
+      view.setLabel("settled", a.address, "", cx);
+    }
     const revision = pinRevision(a.address);
     if (fresh) view.remember("Pinned", 1, () => {
       if (pinRevision(a.address) === revision) unpin([a.address]);
@@ -70,9 +73,15 @@ export function inboxActions(view, model) {
     unpin(took);
     const revisions = new Map(took.map(p => [p, pinRevision(p)]));
     const unchanged = p => revisions.get(p) === pinRevision(p);
-    // Undone, they're back where they were: no news, as T3 restores a thread, with its pin and a snooze that hasn't
-    // run out.
     if (kept.length) {
+      const batch = {};
+      const restoreNews = (address) => {
+        const saved = view.settleNews.get(address);
+        if (saved?.batch !== batch || !view.changed[address]) return;
+        view.settleNews.delete(address);
+        Object.assign(view.changed[address], saved.flags);
+        localStorage.setItem("changes", JSON.stringify(view.changed));
+      };
       let undone = false;
       const failed = new Set();
       const note = view.remember("Settled", kept.length, () => {
@@ -80,14 +89,20 @@ export function inboxActions(view, model) {
         const settled = kept.filter((a) => !failed.has(a.address));
         repin(before, settled.map((a) => a.address).filter(unchanged));
         for (const a of settled) {
+          restoreNews(a.address);
           view.setLabel("settled", a.address, "", cx);
           if (naps.get(a) > Date.now()) view.setLabel("snoozed", a.address, String(naps.get(a)), cx);
         }
         bringBack(seen && !failed.has(seen.address) ? seen : null);
       }, cx);
       for (const a of kept) {
-        view.setLabel("settled", a.address, `${Date.now()}:${term.get(a.address)?.turn ?? 0}`, cx, () => {
+        const label = `${Date.now()}:${term.get(a.address)?.turn ?? 0}`;
+        const { returned, defer, unseen } = view.changed[a.address] ?? {};
+        if (returned || unseen) view.settleNews.set(a.address, { batch, label, flags: { returned, defer, unseen } });
+        else view.settleNews.delete(a.address);
+        view.setLabel("settled", a.address, label, cx, () => {
           failed.add(a.address);
+          if (!undone) restoreNews(a.address);
           if (!undone && unchanged(a.address) && before.includes(a.address)) repin(before, [a.address]);
           note.drop(1, cx);
         });

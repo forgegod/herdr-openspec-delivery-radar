@@ -3313,3 +3313,83 @@ test("snoozed pins wake intact and settled rows return across all three drop tar
     assert.deepEqual(cards(f.tree), ["A", "B"]);
   }
 });
+
+for (const via of ["button", "drag"]) {
+  test(`Wake by ${via} preserves the working clock`, () => {
+    const f = fixture(), a = f.add("A", "idle");
+    f.render(1000);
+    a.status = "working"; f.render(2000);
+    f.mod.napOpen = true; f.mod.hovered = "A";
+    f.label("A", "snoozed", "90000"); f.render(22000);
+    const { at, start } = f.mod.changed.A;
+    if (via === "drag") radarDrop(f, "A", "done");
+    else f.event("wake-A", "on_click");
+    f.label("A", "snoozed", ""); f.render(22500);
+    assert.equal(f.mod.changed.A.returned, true);
+    assert.equal(f.mod.changed.A.at, at);
+    assert.equal(f.mod.changed.A.start, start);
+    assert.ok(texts(find(f.tree, "state-A")).includes("20s"));
+  });
+}
+
+for (const [flag, refused] of [["returned", false], ["unseen", false], ["returned", true]]) {
+  test(`${refused ? "refused Settle" : "Settle Undo"} restores ${flag} idle rows to Done`, async () => {
+    const f = fixture(); f.add("A", "idle"); f.render();
+    if (flag === "returned") f.state["t3-tabs.unsettled"] = { A: 123 };
+    else f.terms[0].turn++;
+    f.mod.hovered = "A"; f.render(1200);
+    assert.equal(f.mod.changed.A[flag], true);
+    if (refused) f.context.hc = async () => ({ code: 1, stderr: "write denied" });
+    f.event("settle-A", "on_click"); f.render(1300);
+    assert.equal(f.mod.changed.A[flag], undefined);
+    f.flush(); await new Promise(setImmediate);
+    if (!refused) f.mod.undo(f.cx);
+    f.render(1400);
+    assert.equal(f.mod.idleOpen, false);
+    assert.deepEqual(f.active(), ["A"]);
+    assert.equal(JSON.parse(f.data.get("changes")).A[flag], true);
+  });
+}
+
+test("undoing a pin from Settled leaves an idle agent in Idle", () => {
+  const f = fixture(); f.add("A", "idle"); f.label("A", "settled", "10:0");
+  f.mod.open = true; f.render();
+  const at = f.mod.changed.A.at;
+  radarDrop(f, "A", "pinned");
+  assert.deepEqual(f.pins, ["A"]);
+  f.label("A", "settled", ""); f.mod.undo(f.cx); f.render();
+  assert.deepEqual(f.pins, []);
+  assert.equal(f.mod.changed.A.at, at);
+  assert.deepEqual(cards(f.tree), []);
+  f.mod.idleOpen = true; f.render();
+  assert.deepEqual(cards(f.tree), ["A"]);
+});
+
+test("Settle Undo respects a visit, new work or a later Settle", () => {
+  for (const action of ["visit", "work", "settle"]) {
+    const f = fixture(), a = f.add("A", "idle"); f.render();
+    f.state["t3-tabs.unsettled"] = { A: 123 };
+    f.mod.hovered = "A"; f.render(1200);
+    f.event("settle-A", "on_click"); f.label("A", "settled", "1200:0"); f.render(1300);
+    if (action === "visit") a.focused = true;
+    if (action === "work") a.status = "working";
+    if (action === "settle") f.label("A", "settled", "1400:0");
+    f.render(1400);
+    a.focused = false; a.status = "idle"; f.render(1500);
+    f.mod.undo(f.cx);
+    assert.equal(f.mod.changed.A.returned, undefined, action);
+  }
+});
+
+test("Settle Undo keeps a deferred return until the current visit ends", () => {
+  const f = fixture(), a = f.add("A", "idle"); a.focused = true;
+  f.label("A", "snoozed", "9000"); f.mod.hovered = "A"; f.render();
+  f.event("wake-A", "on_click"); f.label("A", "snoozed", ""); f.render(1100);
+  f.settle(); f.render(1200);
+  assert.equal(f.mod.changed.A.defer, undefined);
+  f.mod.undo(f.cx); f.render(1300);
+  assert.equal(JSON.parse(f.data.get("changes")).A.defer, true);
+  assert.deepEqual(f.active(), ["A"]);
+  a.focused = false; f.render(1400);
+  assert.deepEqual(cards(f.tree), []);
+});

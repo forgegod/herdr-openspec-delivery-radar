@@ -57,6 +57,7 @@ export default class Inbox extends View {
     // Each agent's last state, when we saw it set going or come back (ms; 0: before we were watching), the turns
     // it had ended then, and for one that just stopped, when its run started.
     this.changed = readLocal("changes", {});
+    this.settleNews = new Map();
     this.open = localStorage.getItem("settled.open") === "true";
     this.idleOpen = localStorage.getItem("idle.open") === "true";
     this.workOpen = localStorage.getItem("working.open") === "true";
@@ -230,7 +231,9 @@ export default class Inbox extends View {
   }
 
   markReturned(a, viewing) {
-    this.changed[a.address] = { ...this.changed[a.address], at: Date.now(), start: null, returned: true, defer: viewing };
+    const mark = this.changed[a.address];
+    const clock = mark?.s === "working" ? mark : { ...mark, at: Date.now(), start: null };
+    this.changed[a.address] = { ...clock, returned: true, defer: viewing };
     localStorage.setItem("changes", JSON.stringify(this.changed));
   }
 
@@ -247,6 +250,7 @@ export default class Inbox extends View {
   // Shown at once; the label comes back from the core a moment later.
   setLabel(key, addr, value, cx, failed = null) {
     if (checking()) return;
+    if (key === "settled" && !value) this.settleNews.delete(addr);
     this.pending[key][addr] = value;
     const slot = `${key} ${addr}`, w = this.writing[slot] ?? (this.writing[slot] = { out: 0, unsure: false });
     // Overlapping writes can land either way round: keep the last intent until all have answered, then say it again.
@@ -327,6 +331,10 @@ export default class Inbox extends View {
     // New work brings a settled agent back (tree.js). Hidden ones too.
     for (const a of every) {
       const label = this.pending.settled[a.address] ?? term.get(a.address)?.labels?.settled;
+      // A later visit, run or different Settle supersedes the saved attention flags.
+      const saved = this.settleNews.get(a.address);
+      if (saved && (label !== saved.label || running(a) || Boolean(viewing(a)) !== Boolean(saved.flags.defer)))
+        this.settleNews.delete(a.address);
       if (label && !stillSettled({ labels: { settled: label }, turn: term.get(a.address)?.turn }, ownStatus(a.status, a.address, all), kids.get(a.address))) this.setLabelDue("settled", a.address, "", cx);
     }
     // Pins are shared across Inbox and Agents; pruning here covers default Inbox mode and standalone Delivery Radar too.
