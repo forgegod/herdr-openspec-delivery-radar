@@ -1,20 +1,27 @@
-# T3 Inbox
+# Delivery Radar
 
 A sidebar for Herdr App that keeps only the agents still asking for your attention in sight, as cards, newest news first. Agents you are done with are settled by hand and sink into a quiet, folded list at the bottom; any new work brings them back. Modeled on the Settle sidebar of [T3 Code](https://github.com/pingdotgg/t3code).
 
-![T3 Inbox](preview.png)
+![Delivery Radar](preview.png)
 
-## Where it's specified
+Delivery Radar is derived from [JinJieBeWater/herdr-t3-inbox](https://github.com/JinJieBeWater/herdr-t3-inbox) under [Apache-2.0](LICENSE).
 
-`mods/t3-inbox` is the [Herdr T3 layout](https://github.com/JinJieBeWater/herdr-t3)'s Inbox sidebar, copied here by its `scripts/sync.sh`. Its look and behaviour (cards, shelves, Settle, Snooze, drag, motion, hover labels and details, keyboard) are herdr-t3's [Inbox spec](https://github.com/JinJieBeWater/herdr-t3/blob/main/docs/internals/specs/inbox.md) and [visual tokens](https://github.com/JinJieBeWater/herdr-t3/blob/main/docs/internals/t3-tokens.md); change them there. What follows is only how it differs on its own.
+## Installation and migration
+
+1. Copy the repository's `mods/delivery-radar/` into `mods/` under the Herdr configuration directory. Windows uses `%USERPROFILE%\.config\herdr-app` even in Windows + WSL mode. Linux, macOS and Herdr running directly inside WSL2 use `~/.config/herdr-app`.
+2. Merge the `global` entries from this repository's `keys.json` into your configuration's `keys.json`. Use `ctrl-shift-s` on Windows/Linux or `cmd-shift-s` on macOS to run `delivery-radar.settle` and settle or restore the agent in view.
+3. From the configuration directory run `herdr-app check mods/delivery-radar` (`herdr-app.exe` on Windows), then restart Herdr.
+
+To update, back up local edits and replace `mods/delivery-radar/`. When migrating from `t3-inbox`, back up and move aside the old standalone copy and replace its `t3-inbox.settle` binding. To keep stock Inbox alongside Delivery Radar, assign distinct shortcuts. Terminal labels survive migration. Reconfigure local preferences such as filters. To roll back, remove the new copy and restore the old directory and bindings.
 
 ## On its own
 
-- `mod.json` docks it on the left, 300 wide (`"place": "left"`), where Herdr T3's places it in its sidebar stack (`"none"`). `keys.json` adds the Settle key in `global`: `"cmd-shift-s": "t3-inbox.settle"`.
+- The default dock is on the left, 300 pixels wide.
 - Props it takes when a layout gives them, else: `newMenu` (New tab in… opens that mod; else the shipped `new-menu`), `menu` (a card's right-click menu; else none, as the shipped `menu` has no agent's) and `home` (settling the agent in view goes back to Home; else, as T3, to the next card).
-- Settled and snoozed state are terminal labels on the agent itself (`hc label <address> settled=<ms>:<turn>`, `snoozed=<wake ms>`): they end with the terminal, and every mod and window can read them. Shelf folding, the filter and the last seen states are in the mod's `localStorage`; the rows as drawn are shared as `t3-inbox.rows` for a layout's keys to walk them.
+- Settled and snoozed state are terminal labels on the agent itself (`hc label <address> settled=<ms>:<turn>`, `snoozed=<wake ms>`): they end with the terminal, and every mod and window can read them. Shelf folding, the filter and the last seen states are in the mod's `localStorage`; the rows as drawn are shared as `delivery-radar.rows` for a layout's keys to walk them.
 - What Herdr T3's tab bar adds, its own key's returns (`t3-tabs.unsettled`) and the settled agent's hidden done dot, isn't there alone.
-- Programs: `hc label`; for space marks, on the space's machine, `git rev-parse --show-toplevel`, `sh -c` file tests and `base64`.
+- Native Windows and local POSIX (Linux, macOS or Herdr inside WSL2) read in-home icons with `fs/promises` and pages with `readTextFile`. Optional `git rev-parse --show-toplevel` locates the repository, falling back to the current folder.
+- Windows + WSL mode (distro paths such as `/home/…`), SSH and named WSL2 machines use `sh` and `base64` on the target. Local POSIX also tries this when denied access outside home. Native Windows falls back to initials or a folder on denial, as do targets missing the tools. Icons are cached under `cache/t3-icons/` in the app directory.
 - Inbox uses `git rev-parse` and `git worktree list --porcelain -z` on the pane's machine to identify linked checkouts.
 
 ## Watch out
@@ -32,7 +39,7 @@ A sidebar for Herdr App that keeps only the agents still asking for your attenti
 
 ## Done when
 
-- `herdr-app check mods/t3-inbox` passes.
+- `herdr-app check mods/delivery-radar` passes.
 - A finished agent shows `✓ Settle` on hover; clicking moves it to Settled within a second and `hc get <address> --json` shows `settled=<ms>:<turn>`.
 - That Settle shows `Settled 1 agent, Undo` for 5s; Undo puts it back as it was.
 - Snoozing a working agent for 1 hour moves it to Snoozed; a permission prompt shows it as Needs you, and answering it hides it again. Due, it wakes marked `Woke`.

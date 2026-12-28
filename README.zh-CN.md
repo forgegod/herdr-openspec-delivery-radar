@@ -1,39 +1,27 @@
-# T3 Inbox for Herdr App
+# Delivery Radar for Herdr App
 
 [English](README.md) · 中文
 
 Herdr App 的侧栏 mod，带 [T3 Code](https://github.com/pingdotgg/t3code) 式 Settle：需要你处理的 agent 以卡片形式留在上方；处理完的手动 Settle，收进底部安静的列表；有新工作时自动回来。
 
-![T3 Inbox](preview.png)
+![Delivery Radar](preview.png)
 
-它就是 [Herdr T3 布局](https://github.com/JinJieBeWater/herdr-t3) 里的 Inbox 侧栏，单独拿出来。整套布局还会在标签栏隐藏已 Settle agent 的完成圆点，并能在这个列表和 Lists（Spaces 和 Agents）之间切换。
+Delivery Radar 基于 [JinJieBeWater/herdr-t3-inbox](https://github.com/JinJieBeWater/herdr-t3-inbox)，沿用 [Apache-2.0](LICENSE) 许可证。
 
 在 Search 输入名字即可查找 agent。点击结果，或用 ↑、↓ 选择后按 Enter 打开。
 
 ## 安装
 
-让你的 Herdr agent 添加 `herdr.dev/mods/JinJieBeWater/herdr-t3-inbox`，或者把 `mods/t3-inbox/` 复制进 `~/.config/herdr-app/mods/`。Herdr 第一次看到它时会停靠在左侧。仓库的 `keys.json` 带一个 Settle 快捷键：`global` 里的 `"cmd-shift-s": "t3-inbox.settle"`，安装时会合并进你的 keys.json（手动安装就把这一行加进 `~/.config/herdr-app/keys.json`）：Settle 当前查看的 agent，已 Settle 的则取回。外观和行为见 [RECIPE.zh-CN.md](RECIPE.zh-CN.md)。
+1. 将仓库的 `mods/delivery-radar/` 复制到 Herdr 配置目录下的 `mods/`。Windows 原生版和 Windows 开启 WSL 模式时都使用 `%USERPROFILE%\.config\herdr-app`。在 Linux、macOS 或 WSL2 发行版内直接运行 Herdr 时使用 `~/.config/herdr-app`。
+2. 将仓库 `keys.json` 的 `global` 条目合并到配置目录的 `keys.json`。`delivery-radar.settle` 在 Windows 和 Linux 上用 `ctrl-shift-s`，在 macOS 上用 `cmd-shift-s`，可收起或取回当前 agent。
+3. 在配置目录运行 `herdr-app check mods/delivery-radar`（Windows 可用 `herdr-app.exe`），然后重启 Herdr。
 
-## 更新
-
-Herdr 不会更新别人做的 mod。再添加一次也不行：安装从不覆盖已有文件，只会装出一份改了名的副本（如 `t3-inbox-2`）。更新要靠覆盖：
-
-- 对你的 Herdr agent 说：「从 github.com/JinJieBeWater/herdr-t3-inbox 更新 T3 Inbox：用仓库最新的文件覆盖我已安装的 `mods/t3-inbox/`，然后对它跑 `herdr-app check`。」如果首次安装时因为重名改过名字，就覆盖改名后的那份。
-- 手动更新：把目录里的文件复制过去覆盖旧的。mod 保存后自动重载，停靠位置保持不变。
-- 会保留：Settled 收纳区、已 Settle 的 agent、space 筛选。这些存在 `data/` 和终端标签里，不在 mod 目录中。会丢掉：你自己对被覆盖文件的修改。
+更新时先备份本地修改，再覆盖 `mods/delivery-radar/`。从 `t3-inbox` 迁移时，备份并移走旧的独立版，替换 `t3-inbox.settle` 绑定。若保留原版并行使用，请分配不同的快捷键。终端标签会保留，筛选等本地偏好需重新设置。回滚时移走新版并恢复原目录和按键。
 
 ## 它会运行什么
 
 - Settle、取消 Settle，或新工作让 agent 自动回来时，运行 `hc label <agent> settled=<ms>:<turn>`。
 - Snooze 或唤醒 agent 时，运行 `hc label <agent> snoozed=<ms>`。
-- 在 space 所在的机器上用 Git 识别 checkout 和链接工作树；用 `sh -c` 文件测试和 `base64` 读取仓库的 favicon 和声明它的页面。找到的图标会复制到 App 目录的 `cache/t3-icons/`。
-
-## 许可证
-
-Apache-2.0，与 Herdr App 相同。
-
-## 更多
-
-- [herdr-t3](https://github.com/JinJieBeWater/herdr-t3)：这个侧栏所在的完整 Herdr T3 布局。
-- [herdling](https://github.com/JinJieBeWater/herdling)：Herdr 的 macOS 菜单栏伴侣。
-- [pi-stuff](https://github.com/JinJieBeWater/pi-stuff)：我写的 Pi 扩展和 Skills。
+- Windows 原生版以及 Linux、macOS、直接运行 Herdr 的 WSL2 在主目录内用 `fs/promises` 读取图标，用 `readTextFile` 读取页面。可选的 `git rev-parse --show-toplevel` 用于定位仓库，失败时使用当前目录。
+- Windows 的 WSL 模式（如发行版中的 `/home/…`）、SSH 及命名的 WSL2 机器在目标环境运行 `sh` 和 `base64`。本地 POSIX 读取主目录外的文件被拒时也尝试此方式。Windows 原生版被拒或工具不可用时显示首字母或文件夹。图标缓存在应用目录的 `cache/t3-icons/`。
+- 布局可通过 `delivery-radar.rows` 读取行顺序，原版 Inbox 的行和图标状态独立。详见 [使用说明](RECIPE.zh-CN.md)。

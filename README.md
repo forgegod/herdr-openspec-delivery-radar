@@ -1,39 +1,27 @@
-# T3 Inbox for Herdr App
+# Delivery Radar for Herdr App
 
 English · [中文](README.zh-CN.md)
 
 A Herdr App sidebar mod with [T3 Code](https://github.com/pingdotgg/t3code)-style Settle: agents that need you stay up top as cards; finished ones are settled by hand into a quiet list at the bottom and come back on new work.
 
-![T3 Inbox](preview.png)
+![Delivery Radar](preview.png)
 
-It is the Inbox sidebar of the [Herdr T3 layout](https://github.com/JinJieBeWater/herdr-t3), on its own. The layout also hides a settled agent's done dot in the tabs and switches between this list and Lists (Spaces and Agents).
+Delivery Radar is derived from [JinJieBeWater/herdr-t3-inbox](https://github.com/JinJieBeWater/herdr-t3-inbox) under [Apache-2.0](LICENSE).
 
 Type in Search to find an agent. Click a result or use ↑, ↓ and Enter to open it.
 
 ## Install
 
-Ask your Herdr agent to add `herdr.dev/mods/JinJieBeWater/herdr-t3-inbox`, or copy `mods/t3-inbox/` into `~/.config/herdr-app/mods/`. It docks on the left the first time Herdr sees it. Its `keys.json` adds a Settle key, `"cmd-shift-s": "t3-inbox.settle"` in `global`, which an install merges into yours (by hand: add that line to `~/.config/herdr-app/keys.json`): it settles the agent in view, or brings it back. How it should look and behave: [RECIPE.md](RECIPE.md).
+1. Copy the repository's `mods/delivery-radar/` into `mods/` under the Herdr configuration directory. Windows uses `%USERPROFILE%\.config\herdr-app` even in Windows + WSL mode. Linux, macOS and Herdr running directly inside WSL2 use `~/.config/herdr-app`.
+2. Merge the `global` entries from this repository's `keys.json` into your configuration's `keys.json`. Use `ctrl-shift-s` on Windows/Linux or `cmd-shift-s` on macOS to run `delivery-radar.settle` and settle or restore the agent in view.
+3. From the configuration directory run `herdr-app check mods/delivery-radar` (`herdr-app.exe` on Windows), then restart Herdr.
 
-## Update
-
-Herdr doesn't update mods from others, and adding this again would install a renamed second copy (`t3-inbox-2`), since an install never overwrites. Update by overwriting instead:
-
-- Tell your Herdr agent: "Update T3 Inbox from github.com/JinJieBeWater/herdr-t3-inbox: overwrite my installed `mods/t3-inbox/` with the repo's latest, then run `herdr-app check` on it." If the first install renamed it because of a clash, overwrite under that name.
-- By hand: copy the folder's files over the old ones. The mod reloads by itself on save; where it is docked stays as it is.
-- Kept: the Settled shelf, settled agents, the space filter. They live in `data/` and terminal labels, not in the mod folder. Lost: your own edits to the overwritten files.
+To update, back up local edits and replace `mods/delivery-radar/`. When migrating from `t3-inbox`, back up and move aside the old standalone copy and replace its `t3-inbox.settle` binding. To keep stock Inbox alongside Delivery Radar, assign distinct shortcuts. Terminal labels survive migration. Reconfigure local preferences such as filters. To roll back, remove the new copy and restore the old directory and bindings.
 
 ## What it runs
 
 - `hc label <agent> settled=<ms>:<turn>` when you settle or unsettle an agent, or when new work unsettles it.
 - `hc label <agent> snoozed=<ms>` when you snooze an agent or it wakes.
-- On the space's machine, Git identifies the checkout and linked worktrees. `sh -c` file tests and `base64` read the repo's favicon and the page that names it. A found icon is copied to `cache/t3-icons/` in the app's folder.
-
-## License
-
-Apache-2.0, as Herdr App.
-
-## More
-
-- [herdr-t3](https://github.com/JinJieBeWater/herdr-t3): the full Herdr T3 layout this sidebar comes from.
-- [herdling](https://github.com/JinJieBeWater/herdling): a macOS menu bar companion for Herdr.
-- [pi-stuff](https://github.com/JinJieBeWater/pi-stuff): my Pi extensions and skills.
+- Native Windows and local POSIX (Linux, macOS or Herdr inside WSL2) read in-home icons with `fs/promises` and pages with `readTextFile`. Optional `git rev-parse --show-toplevel` locates the repository, falling back to the current folder.
+- Windows + WSL mode (distro paths such as `/home/…`), SSH and named WSL2 machines use `sh` and `base64` on the target. Local POSIX also tries this when denied access outside home. Native Windows falls back to initials or a folder on denial, as do targets missing the tools. Icons are cached under `cache/t3-icons/` in the app directory.
+- Layouts can read the displayed order from `delivery-radar.rows`. Stock Inbox keeps its own rows and icon state. See the [recipe](RECIPE.md).
