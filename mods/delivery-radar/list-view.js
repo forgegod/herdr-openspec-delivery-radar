@@ -31,7 +31,7 @@ export function searchList(view, t, model, results) {
       .when(active || current, (el) => el.bg(t.selected)).text_color(t.foreground)
       .on_mouse_move((_e, cx) => view.highlightInline(a.address, cx))
       .on_click((_e, cx) => view.submitInline(cx, a.address))
-      .child(projectMark("mods/t3-inbox", space, 16, t, ps))
+      .child(projectMark("mods/delivery-radar", space, 16, t, ps))
       .child(div().flex_1().min_w(0).truncate().font_medium().child(title))
       .when(time > 0, (el) => el.child(div().flex_none().text_size(12).text_color(t.dim).child(ago(time, now)))));
   }
@@ -66,7 +66,7 @@ export function inboxList(view, t, model, drag, draw, cx) {
       })
       .on_click((_e, cx) => { toggle(); cx.notify(); })
       // 12px, as T3's section chevron; -2: its middle under the top row's last button, 22px from the sidebar's edge.
-      .child(svg(`mods/t3-inbox/icons/chevron-${open ? "down" : "right"}.svg`).size(12).mr(-2).flex_none().text_color(view.overShelf === id ? t.foreground : t.dim)));
+      .child(svg(`mods/delivery-radar/icons/chevron-${open ? "down" : "right"}.svg`).size(12).mr(-2).flex_none().text_color(view.overShelf === id ? t.foreground : t.dim)));
   };
 
   // The list's motion, as T3's (Sidebar.motion.ts): when the rows' order or sections change, a row that moved slides from
@@ -130,7 +130,7 @@ export function inboxList(view, t, model, drag, draw, cx) {
   const footer = (x) => !x?.hidden && ((x?.content?.mod === "t3-chrome" && Boolean(x.content.props?.footer)) || (x?.children ?? []).some(footer));
   const standaloneNotice = Boolean(n && !footer(layout()));
   const noticeSummary = standaloneNotice ? `${n.action} ${n.count} agent${n.count === 1 ? "" : "s"},` : "";
-  const noticeUndo = standaloneNotice ? undoLabel("t3-tabs.undo", "t3-inbox.undo") : "";
+  const noticeUndo = standaloneNotice ? undoLabel("t3-tabs.undo", "delivery-radar.undo") : "";
   const noteW = (key, sub, pad = 0) => (size, cx) => {
     const w = Math.max(0, size.width / (Number(settings()?.zoom) || 1) - pad);
     if (sub === undefined) {
@@ -247,7 +247,7 @@ export function inboxList(view, t, model, drag, draw, cx) {
         view.limit += MORE;
         cx.notify();
       })
-      .child(svg("mods/t3-inbox/icons/chevron-down.svg").size(16).flex_none())
+      .child(svg("mods/delivery-radar/icons/chevron-down.svg").size(16).flex_none())
       .child(`Show ${Math.min(MORE, put.length - view.limit)} more`))));
   }
   add(div().id("inbox-bottom-pad").flex_none().h(8));

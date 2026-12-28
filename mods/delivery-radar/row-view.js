@@ -17,7 +17,7 @@ import { button, radiusOf } from "./button.js";
 import { worktreeLabel } from "./worktree.js";
 
 // The settle key: the layout's tab bar holds it; a standalone Inbox, its own command.
-const settleKey = () => keyOf("t3-tabs.settle") ? "t3-tabs.settle" : "t3-inbox.settle";
+const settleKey = () => keyOf("t3-tabs.settle") ? "t3-tabs.settle" : "delivery-radar.settle";
 
 // Time left on a snooze, rounded up as T3's: 10m, 3h, 2d.
 function left(ms, now) {
@@ -40,15 +40,15 @@ export function inboxRowView(view, t, model, actions, drag) {
   // A button's icon and text brighten together: a hover style reaches the text but not the svg, so it's state.
   const lit = (id, color) => (view.hot === id ? t.foreground : color);
   // A space's mark, as t3-spaces draws it.
-  const avatar = (id, name, size) => projectMark("mods/t3-inbox", sp.find((s) => s.id === id) ?? { name: name ?? "" }, size, t, ps);
+  const avatar = (id, name, size) => projectMark("mods/delivery-radar", sp.find((s) => s.id === id) ?? { name: name ?? "" }, size, t, ps);
   // A control's label in a row belongs to the same group as the row's card, so it too opens at once.
   const delay = detailsLive(view) ? 0 : 150;
   const pin = (a, ghost) => {
     if (ghost) return h_flex().size(16).flex_none().items_center().justify_center()
-      .child(svg("mods/t3-inbox/icons/pin.svg").size(12).text_color(t.dim));
+      .child(svg("mods/delivery-radar/icons/pin.svg").size(12).text_color(t.dim));
     const id = `unpin-${a.address}`, label = "Unpin agent", hot = view.hot === id || within(view, [id]);
     const el = button(t, id, { size: "tiny", surface: "row", label, hot,
-      icon: hot ? "mods/t3-inbox/icons/pin-off.svg" : "mods/t3-inbox/icons/pin.svg" })
+      icon: hot ? "mods/delivery-radar/icons/pin-off.svg" : "mods/delivery-radar/icons/pin.svg" })
       .on_hover(glow(view, id)).on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .on_click((_e, cx) => {
         cx.stop_propagation();
@@ -67,7 +67,7 @@ export function inboxRowView(view, t, model, actions, drag) {
     detailsFor(view, null, cx);
     openMenu(view, a.mod ? "pane" : "agent", a.mod ? { pane: a.pane } : { address: a.address }, cx, menuMod);
   });
-  const gitMark = () => svg("mods/t3-inbox/icons/git-branch.svg").size(12).flex_none().text_color(t.muted);
+  const gitMark = () => svg("mods/delivery-radar/icons/git-branch.svg").size(12).flex_none().text_color(t.muted);
   // A row's details, as T3's thread card: on the row's right from its top. A 1px anchor just outside its top right corner, as
   // a Popup hangs from its trigger's bottom left; clamped at the window's bottom the card slides up and still clears the row.
   // A control lit in the row speaks for itself instead, as T3's group lets one tooltip up at a time: the card fades, up clear until the pointer goes.
@@ -78,14 +78,14 @@ export function inboxRowView(view, t, model, actions, drag) {
     return Popup.new(`details-${a.address}`, div()).absolute().top(-1).right(-1).size(1)
       .when(up && !view.napMenu && !dragging && !view.sweep?.moved, (pop) => pop.content(detailsCard(view, t, a.address, title(a), [
         a.space_name && detailsLine(t, avatar(a.space, a.space_name, 12), a.space_name),
-        machine && detailsLine(t, svg("mods/t3-inbox/icons/server.svg").size(12).flex_none().text_color(t.muted), machine),
+        machine && detailsLine(t, svg("mods/delivery-radar/icons/server.svg").size(12).flex_none().text_color(t.muted), machine),
         branch && detailsLine(t, gitMark(), branch),
         pic && detailsLine(t, div().flex_none().opacity(0.6).child(pic), a.program.name),
-        hasError && h_flex().gap(8).items_center().text_color(t.ansi1).child(statusMark("mods/t3-inbox", t, "error")).child("Error occurred"),
+        hasError && h_flex().gap(8).items_center().text_color(t.ansi1).child(statusMark("mods/delivery-radar", t, "error")).child("Error occurred"),
       ], { hide: Boolean(view.hot) || view.detailsHold === a.address }).ml(4)));
   };
   const worktreeMark = (a, root, branch, ghost) => {
-    const icon = svg("mods/t3-inbox/icons/folder-git-2.svg").size(14).flex_none().text_color(t.muted);
+    const icon = svg("mods/delivery-radar/icons/folder-git-2.svg").size(14).flex_none().text_color(t.muted);
     if (ghost) return icon;
     const label = worktreeLabel(root, branch);
     return tipMark(view, t, `worktree-${a.address}`, label, div().role("image").accessibility_label(label).child(icon), { delay });
@@ -107,7 +107,7 @@ export function inboxRowView(view, t, model, actions, drag) {
     const leads = on || ghost || st === "blocked" || st === "done" || woke(a);
     const marks = machine || pic ? h_flex().gap(4).flex_none().items_center()
       .when(Boolean(machine), (el) => el.child(div().when(!ghost, (m) => m.id(`machine-${a.address}`).accessibility_label(`On ${machine}`))
-        .flex_none().child(svg("mods/t3-inbox/icons/server.svg").size(14).text_color(t.dim))))
+        .flex_none().child(svg("mods/delivery-radar/icons/server.svg").size(14).text_color(t.dim))))
       .when(Boolean(pic), (el) => el.child(div().flex_none().opacity(0.6).child(pic))) : null;
     // Hovered, the corner offers Settle, but only for what's finished: a working or stuck tree stays in sight.
     const offer = over && !busy(a);
@@ -128,18 +128,18 @@ export function inboxRowView(view, t, model, actions, drag) {
         wake(a, cx);
         cx.notify();
       })
-      .child(svg("mods/t3-inbox/icons/alarm-clock.svg").size(16).flex_none().text_color(t.blocked)).child("Woke"), 4), { delay });
+      .child(svg("mods/delivery-radar/icons/alarm-clock.svg").size(16).flex_none().text_color(t.blocked)).child("Woke"), 4), { delay });
     const acting = offer || napOffer, quiet = acting && (menu || !woke(a));
     // Lifted, or marked by a sweep, the corner says what letting go will do instead.
     // The state or the time, faded out on hover where Settle fades in over it, as T3's corner.
     const word = running(a)
-        ? pill(t.working, svg("mods/t3-inbox/icons/circle-dashed.svg").size(16).flex_none().text_color(t.working),
+        ? pill(t.working, svg("mods/delivery-radar/icons/circle-dashed.svg").size(16).flex_none().text_color(t.working),
           "Working", started(a) > 0 && started(a) < Infinity ? took(started(a), now) : null)
         : st === "blocked"
-          ? pill(failed ? t.ansi1 : t.blocked, statusMark("mods/t3-inbox", t, failed ? "error" : "blocked", 16), attention ?? "Needs you", null)
+          ? pill(failed ? t.ansi1 : t.blocked, statusMark("mods/delivery-radar", t, failed ? "error" : "blocked", 16), attention ?? "Needs you", null)
           : wokeMark
             || (st === "done"
-              ? pill(t.ansi2, svg("mods/t3-inbox/icons/circle-check.svg").size(16).flex_none().text_color(t.ansi2), "Done")
+              ? pill(t.ansi2, svg("mods/delivery-radar/icons/circle-check.svg").size(16).flex_none().text_color(t.ansi2), "Done")
               : div().id(`state-${a.address}`).flex_none().child(since(a) > 0 ? ago(since(a), now) : ""));
     // Still at work when it wakes, it says both, as T3's row; hovered, Woke stays and Working makes way.
     const status = running(a) && wokeMark ? h_flex().gap(4).flex_none().items_center().when(!acting, (el) => el.child(word)).child(wokeMark) : word;
@@ -164,7 +164,7 @@ export function inboxRowView(view, t, model, actions, drag) {
           settle([a], cx);
           cx.notify();
         }))
-        .child(svg("mods/t3-inbox/icons/check.svg").size(14).flex_none().text_color(lit(id, t.muted)))
+        .child(svg("mods/delivery-radar/icons/check.svg").size(14).flex_none().text_color(lit(id, t.muted)))
         .child("Settle")
         .when(offer, (el) => stop(view, t, id, el, 6)), { action: on ? settleKey() : undefined, delay }))));
     // T3's card row, 8 in, not T3's 10, so its words and icons end where the buttons' icons above do (t3-tokens「规则」R3).
@@ -213,10 +213,10 @@ export function inboxRowView(view, t, model, actions, drag) {
         if (napping) wake(a, cx); else unsettle(a, cx);
         cx.notify();
       }))
-      .child(svg(`mods/t3-inbox/icons/${napping ? "alarm-clock-off" : "undo"}.svg`).size(napping ? 12 : 14).mb(1).flex_none().text_color(lit(undoId, t.muted)))
+      .child(svg(`mods/delivery-radar/icons/${napping ? "alarm-clock-off" : "undo"}.svg`).size(napping ? 12 : 14).mb(1).flex_none().text_color(lit(undoId, t.muted)))
       .when(over, (el) => stop(view, t, undoId, el, 6));
     const time = napping
-      ? h_flex().gap(4).items_center().text_color(t.accent).child(svg("mods/t3-inbox/icons/alarm-clock.svg").size(12).flex_none().text_color(t.accent)).child(left(napUntil(a), now))
+      ? h_flex().gap(4).items_center().text_color(t.accent).child(svg("mods/delivery-radar/icons/alarm-clock.svg").size(12).flex_none().text_color(t.accent)).child(left(napUntil(a), now))
       : !ghost && ago(settledAt(a)[0], now);
     const base = h_flex().id(`${ghost ? "ghost-" : ""}slim-${a.address}`).h(SLIM).px(8).gap(10).flex_none().items_center().rounded(6);
     return (ghost ? base : row(base, a, details).role("button").accessibility_label(title(a)).on_hover(hover(a)).when(Boolean(menuMod), context(a)).on_click(open(a)))

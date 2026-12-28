@@ -6,7 +6,10 @@ import { keys, window } from "herdr";
 
 // An action's key as the new menu writes it: ⇧⌘O. Read from the bindings, so a rebound key says so.
 export function keyOf(action) {
-  return keyLabel(keys().find(b => b.action === action)?.keys ?? "");
+  const matches = keys().filter(b => b.action === action);
+  const preferred = window()?.platform === "macos" ? "cmd" : "ctrl";
+  const binding = matches.find(b => b.keys.toLowerCase().split("-").slice(0, -1).includes(preferred));
+  return keyLabel((binding ?? matches[0])?.keys ?? "");
 }
 
 // The undo notice's button, as T3's threadUndoLabel: the key in it, so no hover is needed to learn it, and plain Undo with none bound.

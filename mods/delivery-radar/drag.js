@@ -55,8 +55,8 @@ export function inboxDrag(view, t, model, actions) {
   const hot = (s) => target === s && (Boolean(plan) || s === from);
   const verb = !plan ? null : plan.section === "pinned" ? (from === "pinned" ? null : "pin")
     : plan.section === "settled" ? "settle" : from === "pinned" ? "unpin" : from === "settled" ? "unsettle" : from === "snoozed" ? "wake" : null;
-  const BADGE = { pin: ["mods/t3-inbox/icons/pin.svg", "Pin"], unpin: ["mods/t3-inbox/icons/pin-off.svg", "Unpin"],
-    settle: ["mods/t3-inbox/icons/circle-check.svg", "Settle"], unsettle: ["mods/t3-inbox/icons/undo.svg", "Un-settle"], wake: ["mods/t3-inbox/icons/alarm-clock-off.svg", "Wake"] };
+  const BADGE = { pin: ["mods/delivery-radar/icons/pin.svg", "Pin"], unpin: ["mods/delivery-radar/icons/pin-off.svg", "Unpin"],
+    settle: ["mods/delivery-radar/icons/circle-check.svg", "Settle"], unsettle: ["mods/delivery-radar/icons/undo.svg", "Un-settle"], wake: ["mods/delivery-radar/icons/alarm-clock-off.svg", "Wake"] };
   const badge = (v) => h_flex().id(`badge-${v}`).h(20).px(6).gap(4).flex_none().items_center().rounded(4)
     .border(1).border_color(alpha(t.accent, "66")).bg(alpha(t.accent, "1a")).text_size(11).font_medium().text_color(t.accent)
     .child(svg(BADGE[v][0]).size(12).flex_none().text_color(t.accent)).child(BADGE[v][1]);

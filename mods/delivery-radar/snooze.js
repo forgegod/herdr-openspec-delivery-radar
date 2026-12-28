@@ -1,6 +1,6 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, Popover, Popup, Select, InputState, Input, NumberInput } from "gpui-base";
-import { run, theme, props, settings, closeOverlay } from "herdr";
+import { checking, run, theme, props, settings, closeOverlay } from "herdr";
 import { stopsInit, stop, focusRoot, onStop } from "./focus.js";
 import { menuJump, openLit } from "./list.js";
 import { menuRow, menuRule, menuHint } from "./menu-row.js";
@@ -66,6 +66,7 @@ export function initCustom(view, cx) {
 }
 
 function submitCustom(view) {
+  if (checking()) return;
   const at = customWake({ mode: view.mode, date: view.date, time: view.time.value(), amount: view.amount.value(), unit: view.unit }, Date.now());
   if (at === null) {
     view.error = view.mode === "date" ? "Choose a valid date and time in the future." : "Enter a positive duration.";
@@ -73,7 +74,7 @@ function submitCustom(view) {
   }
   closeOverlay(props().overlay);
   // Opened from the tab bar's breadcrumb, the answer goes there (`answer`), as the Inbox may not be running.
-  run(`${props().answer ?? "t3-inbox.custom-snooze"}:${props().customSnooze}:${at}`);
+  run(`${props().answer ?? "delivery-radar.custom-snooze"}:${props().customSnooze}:${at}`);
 }
 
 // A month to pick a day from; days gone by can't be picked. The kit has no calendar of its own.
@@ -82,7 +83,7 @@ function calendar(view, t) {
   const now = new Date(Date.now()), today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   const same = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
   const pick = (d) => { view.date = d; view.calendarOpen = false; view.error = null; };
-  const turn = (id, glyph, label, by) => stop(view, t, id, button(t, id, { icon: `mods/t3-inbox/icons/chevron-${glyph}.svg`, label, size: "default", surface: "card", hot: view.hot === id })
+  const turn = (id, glyph, label, by) => stop(view, t, id, button(t, id, { icon: `mods/delivery-radar/icons/chevron-${glyph}.svg`, label, size: "default", surface: "card", hot: view.hot === id })
     .on_hover(glow(view, id)).on_click((_e, cx) => { view.month = new Date(y, m + by, 1); cx.notify(); }), radiusOf("default"));
   const day = (d) => {
     const past = d.getTime() < today, on = same(d, view.date), id = `day-${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
@@ -99,7 +100,7 @@ function calendar(view, t) {
   // One stop for the month's days, as T3's: the panel holds the keyboard and the arrows walk them, the month following.
   return v_flex().id("custom-calendar").mt(4).p(8).rounded(12).bg(t.popover).border_1().border_color(t.border).shadow_lg().text_size(14)
     .track_focus(view.dayKeys).key_context("InboxCalendar")
-    .on_action("t3_inbox_day_pick", (_e, cx) => {
+    .on_action("delivery_radar_day_pick", (_e, cx) => {
       const by = { "month-back": -1, "month-on": 1 }[onStop(view)];
       if (by) view.month = new Date(y, m + by, 1);
       else pick(view.dayAt ?? view.date);
@@ -140,7 +141,7 @@ export function customView(view) {
   // Not shared/button.js: they're the input's own halves, a hover tint of the card as button.js's.
   const stepper = (glyph, name, side) => h_flex().h_full().px(11).flex_none().items_center().justify_center().cursor_pointer()
     .when(side === "l", (el) => el.rounded_l(7)).when(side === "r", (el) => el.rounded_r(7)).hover((s) => s.bg(alpha(t.foreground, "12")))
-    .accessibility_label(name).child(svg(`mods/t3-inbox/icons/${glyph}.svg`).size(16).flex_none().text_color(t.muted));
+    .accessibility_label(name).child(svg(`mods/delivery-radar/icons/${glyph}.svg`).size(16).flex_none().text_color(t.muted));
   // T3's unit Select, on the kit's: it owns Esc and ↑/↓/Enter opening; the highlight, the pick and a press elsewhere are ours.
   // The trigger is drawn as the date's, the list under it, the chosen one shaded.
   const zoom = Number(settings()?.zoom) || 1;
@@ -163,7 +164,7 @@ export function customView(view) {
       cx.notify();
     })
     .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(UNITS.find(([u]) => u === view.unit)[1]))
-    .child(svg("mods/t3-inbox/icons/chevron-down.svg").size(14).mr(-4).flex_none().text_color(t.muted).opacity(0.7)), 8, { handle: view.unitFocus });
+    .child(svg("mods/delivery-radar/icons/chevron-down.svg").size(14).mr(-4).flex_none().text_color(t.muted).opacity(0.7)), 8, { handle: view.unitFocus });
   const unitList = v_flex().id("custom-unit-list").w(view.unitW ?? 161).mt(4).p(4).rounded(8).bg(t.popover).border_1().border_color(t.border).shadow_lg()
     .track_focus(view.unitKeys)
     // The trigger's own click toggles, so a press on it isn't "elsewhere".
@@ -198,14 +199,14 @@ export function customView(view) {
               view.dayAt = null;
               view.month = new Date(view.date.getFullYear(), view.date.getMonth(), 1);
               // Enter and Space are the Popover's, which would only close it: a binding of ours, deeper in, comes first (as the snooze menu's).
-              cx.bind_keys(["enter", "space"].map((keystroke) => ({ keystroke, action: "t3_inbox_day_pick", context: "InboxCalendar" })));
+              cx.bind_keys(["enter", "space"].map((keystroke) => ({ keystroke, action: "delivery_radar_day_pick", context: "InboxCalendar" })));
             }
             cx.notify();
           })
           .trigger(stop(view, t, "custom-date-button", h_flex().id("custom-date-button").h(32).px(11).gap(8).rounded(8).border(1).border_color(t.border).bg(t.input).items_center().cursor_pointer()
             .role("button").accessibility_label("Choose snooze date")
             .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(`${MONTHS[view.date.getMonth()].slice(0, 3)} ${view.date.getDate()}, ${view.date.getFullYear()}`))
-            .child(svg("mods/t3-inbox/icons/calendar.svg").size(16).mr(-2).flex_none().text_color(t.muted)), 8))
+            .child(svg("mods/delivery-radar/icons/calendar.svg").size(16).mr(-2).flex_none().text_color(t.muted)), 8))
           .when(view.calendarOpen, (el) => el.content(calendar(view, t)))))
       .child(v_flex().flex_1().min_w(0).gap(8).child(label("Time")).child(input(view.time)))
     : h_flex().gap(12)
@@ -252,14 +253,14 @@ export function snoozeButton(view, t, a, { now, offer: napOffer, delay }, pick) 
       if (open) { view.napShown = false; cx.timer.after(16, (cx) => { view.napShown = true; cx.notify(); }); }
       // Enter and Space are the Popover's, which would only close it: a binding of ours, deeper in, comes first.
       // On each open, as win98's menu binds: a reload of keys.json clears the keymap.
-      if (open) cx.bind_keys(["enter", "space"].map((keystroke) => ({ keystroke, action: "t3_inbox_snooze_pick", context: "InboxSnoozeMenu" })));
+      if (open) cx.bind_keys(["enter", "space"].map((keystroke) => ({ keystroke, action: "delivery_radar_snooze_pick", context: "InboxSnoozeMenu" })));
       cx.notify();
     })
     .trigger(h_flex().id(napId).h(20).px(6).flex_none().items_center().justify_center().rounded(6)
       .opacity(napOffer ? 1 : 0).transition("opacity", MOTION).on_hover(glow(view, napId))
       .on_mouse_down("left", (e) => { view.napPress = key; view.napRight = e.bounds ? (e.bounds.x + e.bounds.width) / zoom : null; })
       .role("button").accessibility_label("Snooze agent")
-      .child(svg("mods/t3-inbox/icons/clock.svg").size(12).flex_none().text_color(menu || view.hot === napId ? t.foreground : t.muted))
+      .child(svg("mods/delivery-radar/icons/clock.svg").size(12).flex_none().text_color(menu || view.hot === napId ? t.foreground : t.muted))
       .when(napOffer, (el) => stop(view, t, napId, el, 6)))
     .when(menu, (el) => {
       const choices = [...presets(now), { label: "Custom…", custom: true }];
@@ -267,7 +268,7 @@ export function snoozeButton(view, t, a, { now, offer: napOffer, delay }, pick) 
       return el.content(v_flex().id(`snooze-panel-${key}`).min_w(160).mt(4).p(4).rounded(8).bg(t.popover).border_1().border_color(t.border).shadow_lg().text_size(14)
         .opacity(view.napShown === false ? 0 : 1).transition("opacity", MOTION)
         .track_focus(view.napKeys).key_context("InboxSnoozeMenu")
-        .on_action("t3_inbox_snooze_pick", (_e, cx) => {
+        .on_action("delivery_radar_snooze_pick", (_e, cx) => {
           if (choices[view.napAt]) pick(a, choices[view.napAt], cx);
           cx.notify();
         })
