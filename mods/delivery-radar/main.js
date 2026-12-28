@@ -1,4 +1,4 @@
-// The Inbox, as T3's: the agents still asking for attention as cards, latest news first, with Working, Snoozed and Settled below.
+// Needs You, Pinned and Done lead the Inbox. The four quieter shelves follow.
 // Settled and snoozed live on the agent's own terminal (`settled=<ms>:<turn>`, `snoozed=<wake ms>`): every mod sees them and they end with it.
 
 import { View } from "gpui-kit";
@@ -58,6 +58,7 @@ export default class Inbox extends View {
     // it had ended then, and for one that just stopped, when its run started.
     this.changed = readLocal("changes", {});
     this.open = localStorage.getItem("settled.open") === "true";
+    this.idleOpen = localStorage.getItem("idle.open") === "true";
     this.workOpen = localStorage.getItem("working.open") === "true";
     this.napOpen = localStorage.getItem("snoozed.open") === "true";
     // The card whose snooze menu is open, and the row its keys are on.
@@ -228,6 +229,11 @@ export default class Inbox extends View {
     if (!checking()) inboxActions(this, this.compute(cx)).customSnooze(answer, cx);
   }
 
+  markReturned(a, viewing) {
+    this.changed[a.address] = { ...this.changed[a.address], at: Date.now(), start: null, returned: true, defer: viewing };
+    localStorage.setItem("changes", JSON.stringify(this.changed));
+  }
+
   track(list, all, now, cx) {
     const { changes, waits, dirty } = trackInboxRows(this.changed, list, all, now);
     for (const ms of waits) cx.timer.after(ms, (cx) => cx.notify());
@@ -341,28 +347,33 @@ export default class Inbox extends View {
     this.track(every.map((a) => ({
       address: a.address, s: state(a) === "blocked" ? "blocked" : running(a) ? "working"
         : state(a) === "done" && kids.get(a.address).includes("working") ? "done" : "idle",
-      turn: term.get(a.address)?.turn ?? 0, excluded: pins.includes(a.address) || Boolean(settledAt(a)) || hidden(a), returned: returned.has(a.address),
+      turn: term.get(a.address)?.turn ?? 0, excluded: pins.includes(a.address) || Boolean(settledAt(a)) || hidden(a),
+      returned: returned.has(a.address), viewing: viewing(a), settled: Boolean(settledAt(a)),
       // A mod pane first seen is one just opened.
       first: /** @type {any} */ (a).mod ? now : 0,
       // Its own word's change: with a sub-agent speaking for it, the tab's time needn't be about that.
       // shortcut: a tab's time is its latest agent's, so two agents changing in one hidden tab both read the later; fine until agents() gives each its own.
       changed: state(a) === ownStatus(a.status, a.address, all) ? tabs.get(a.tab)?.changed_at : null,
     })), all, now, cx);
+    // A mod pane is itself a card even when it reports no status.
+    const actionable = a => state(a) === "done" || (a.mod && !running(a)) || fields.woke(a)
+      || this.changed[a.address]?.returned || (this.changed[a.address]?.unseen && !working(a));
     const sections = inboxSections(every.map((a) => ({ a, address: a.address, settledAt: settledAt(a), hidden: hidden(a),
+      done: actionable(a),
       working: working(a), viewing: viewing(a), since: since(a), begun: begun(a), napUntil: napUntil(a), blocked: state(a) === "blocked" })),
-      { scope, pins, workOpen: this.workOpen, napOpen: this.napOpen, open: this.open, limit: this.limit });
-    const { pinned, out, work, nap, put, busyRows, napRows, rows, next } = sections;
+      { scope, pins, idleOpen: this.idleOpen, workOpen: this.workOpen, napOpen: this.napOpen, open: this.open, limit: this.limit });
+    const { leading, ordered, napRows, rows, next } = sections;
     // A menu whose card went (snoozed, gone) or now needs the person closes, as T3's.
-    if (this.napMenu && ![...pinned, ...out, ...busyRows].some((a) => a.address === this.napMenu && state(a) !== "blocked")) this.napMenu = null;
+    if (this.napMenu && !leading.some((a) => a.address === this.napMenu && state(a) !== "blocked")) this.napMenu = null;
     // Back on time: the next wake redraws (the minute tick would be up to a minute late).
     if (next !== this.nextWake) {
       this.wakeTimer?.cancel();
       this.nextWake = next;
       this.wakeTimer = next < Infinity ? cx.timer.after(Math.min(next - now, DAY), (cx) => { this.nextWake = null; cx.notify(); }) : null;
     }
-    if (publish) this.publishRows(inboxMode, [...pinned, ...out, ...busyRows], [...napRows, ...rows], inView,
-      [...pinned, ...out, ...work, ...nap, ...put]);
-    return { now, all, ps, sp, f, every, inView, inboxMode, scope, term, pins, wake, facts, ...fields, ...sections };
+    if (publish) this.publishRows(inboxMode, leading, [...napRows, ...rows], inView,
+      ordered);
+    return { now, all, ps, sp, f, every, inView, inboxMode, scope, term, pins, wake, facts, actionable, ...fields, ...sections };
   }
 
   // `cards` lead the rows, and say how many: the tab bar's Settle goes on to the next of them (the layout's after_away option).
@@ -381,10 +392,9 @@ export default class Inbox extends View {
   render(cx) {
     if (!checking() && props()?.customSnooze) return customView(this);
     const t = theme(), zoom = Number(settings()?.zoom) || 1;
-    const model = this.compute(cx, false), { pinned, out, busyRows, napRows, inView, inboxMode, work, nap, put } = model;
+    const model = this.compute(cx, false), { leading: cards, ordered, napRows, inView, inboxMode } = model;
     const tree = v_flex().id("delivery-radar-root").relative().size_full().min_h(0).bg(t.chrome).text_size(14)
       .on_size_change((size) => { this.height = size.height / zoom; this.width = size.width / zoom; });
-    const cards = [...pinned, ...out, ...busyRows], ordered = [...pinned, ...out, ...work, ...nap, ...put];
     let drawn = new Set();
     const { query } = this.inline;
     if (query) {

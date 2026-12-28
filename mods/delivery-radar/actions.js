@@ -3,10 +3,10 @@ import { focusAgent, focusPane } from "./zoom.js";
 import { detailsFor } from "./details.js";
 import { t3Options } from "./layout-options.js";
 import { KEY } from "./store.js";
-import { pinList, unpin, putBack } from "./pins.js";
+import { pin, pinList, pinRevision, unpin, putBack } from "./pins.js";
 
 export function inboxActions(view, model) {
-  const { every, viewing, term, napUntil, wake, state, settledAt, busy, pinned, out, busyRows } = model;
+  const { every, viewing, term, napUntil, wake, state, settledAt, busy, leading: cards } = model;
   // A row moving away from under the pointer reports no leave.
   const away = (a, cx) => {
     if (view.hovered !== a.address) return;
@@ -15,24 +15,39 @@ export function inboxActions(view, model) {
   };
   // Undo puts back only the pins it took, where they were: pins made since stay (pins.js).
   const repin = putBack;
+  const pinRow = (a, cx, order = null) => {
+    const fresh = !pinList().includes(a.address);
+    pin(a.address, () => { if (napUntil(a)) wake(a, cx); }, order);
+    if (settledAt(a)) unsettle(a, cx);
+    const revision = pinRevision(a.address);
+    if (fresh) view.remember("Pinned", 1, () => {
+      if (pinRevision(a.address) === revision) unpin([a.address]);
+    }, cx);
+  };
+  const wakeRow = (a, cx) => {
+    if (!pinList().includes(a.address)) view.markReturned(a, viewing(a));
+    wake(a, cx);
+  };
   const unpinRow = (address, cx) => {
     const before = [...pinList()], took = [address];
     if (!before.includes(address)) return;
     unpin(took);
-    view.remember("Unpinned", 1, () => repin(before, took), cx);
+    const revision = pinRevision(address);
+    view.remember("Unpinned", 1, () => {
+      if (pinRevision(address) === revision) repin(before, took);
+    }, cx);
   };
   // Brought back, it's news again: the top of the list.
   const unsettle = (a, cx) => {
     away(a, cx);
     view.setLabel("settled", a.address, "", cx);
-    view.changed[a.address] = { ...view.changed[a.address], at: Date.now(), start: null };
-    localStorage.setItem("changes", JSON.stringify(view.changed));
+    view.markReturned(a, viewing(a));
   };
   const go = (a) => a.mod ? focusPane(a.pane) : focusAgent(a.address);
   // Putting away the agent in view moves on to the next card down the list, from the top past the end, as T3 does;
   // one in the background moves nothing.
   const moveOn = (xs) => {
-    const cards = [...pinned, ...out, ...busyRows], i = cards.findIndex(viewing);
+    const i = cards.findIndex(viewing);
     if (i < 0 || !xs.includes(cards[i])) return false;
     // With a Home in the layout, that's where it lands: what to look at next stays the person's to say; unless they chose
     // the next card (the layout's after_away option), and Home once none is left. Review goes back the tab bar's way.
@@ -53,6 +68,8 @@ export function inboxActions(view, model) {
     const before = [...pinList()];
     const took = kept.map((a) => a.address);
     unpin(took);
+    const revisions = new Map(took.map(p => [p, pinRevision(p)]));
+    const unchanged = p => revisions.get(p) === pinRevision(p);
     // Undone, they're back where they were: no news, as T3 restores a thread, with its pin and a snooze that hasn't
     // run out.
     if (kept.length) {
@@ -61,7 +78,7 @@ export function inboxActions(view, model) {
       const note = view.remember("Settled", kept.length, () => {
         undone = true;
         const settled = kept.filter((a) => !failed.has(a.address));
-        repin(before, settled.map((a) => a.address));
+        repin(before, settled.map((a) => a.address).filter(unchanged));
         for (const a of settled) {
           view.setLabel("settled", a.address, "", cx);
           if (naps.get(a) > Date.now()) view.setLabel("snoozed", a.address, String(naps.get(a)), cx);
@@ -71,7 +88,7 @@ export function inboxActions(view, model) {
       for (const a of kept) {
         view.setLabel("settled", a.address, `${Date.now()}:${term.get(a.address)?.turn ?? 0}`, cx, () => {
           failed.add(a.address);
-          if (!undone && before.includes(a.address)) repin(before, [a.address]);
+          if (!undone && unchanged(a.address) && before.includes(a.address)) repin(before, [a.address]);
           note.drop(1, cx);
         });
         if (naps.get(a)) wake(a, cx);
@@ -120,5 +137,5 @@ export function inboxActions(view, model) {
     else if (!busy(a)) settle([a], cx);
   };
 
-  return { away, unpinRow, unsettle, go, settle, pick, customSnooze, settleInView };
+  return { away, pinRow, wakeRow, unpinRow, unsettle, go, settle, pick, customSnooze, settleInView };
 }
