@@ -2,7 +2,7 @@
 // one, else a monogram tinted with a color its name picks.
 import { image, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { checking, exec, readTextFile, appHome, settings, shared, setShared, spaces, panes, run } from "herdr";
+import { checking, machines, window, exec, readTextFile, appHome, settings, shared, setShared, spaces, panes, run } from "herdr";
 import { Buffer } from "buffer";
 import { createHash } from "crypto";
 import * as fs from "fs/promises";
@@ -57,7 +57,7 @@ function drawOf(ps) {
 }
 
 // `ps`: panes(), read once by the caller's draw (each read copies every pane). `follow`: drawn beside a mod that keeps looking
-// (t3-spaces, t3-inbox), so it asks only where no one has answered yet.
+// (t3-spaces, delivery-radar), so it asks only where no one has answered yet.
 export function projectMark(mod, s, size, t, ps, follow) {
   const icon = s && projectIcon(s, ps, follow);
   if (icon) return image(icon).size(size).flex_none().rounded(size / 4);
@@ -107,33 +107,94 @@ const ICON_SCAN = `for d; do top=$(cd "$d" 2>/dev/null && git --no-optional-lock
   last=; [ -f "$top/${FLUTTER_ICON}" ] && last=${FLUTTER_ICON}
   printf '%s\\0%s\\0%s\\0' "$top" "$hit" "$last"; done`;
 
-// The icon of the project each folder is in, copied under the app's folder (images show only from there); null if it has
-// none, undefined if it couldn't be read. All through exec and readTextFile, so another machine's space works the same.
-async function lookUpAll(on, dirs) {
-  const out = (await exec("sh", ["-c", ICON_SCAN, "sh", ...dirs], { on })).stdout.split("\0");
-  return Promise.all(dirs.map((dir, i) => finishLook(on, out[3 * i] || dir, out[3 * i + 1] || null, out[3 * i + 2] || null)
-    .catch(() => undefined)));
+// A missing tool applies only to its execution target. Transport failures retry
+// on the usual icon refresh schedule. Never infer a missing shell from a bad cwd.
+const missingTools = new Set();
+async function shell(on, script, args, cwd) {
+  if (missingTools.has(on)) throw new Error("Icon tools unavailable");
+  let result;
+  try {
+    result = await exec("sh", ["-c", script, "sh", ...args], { on, cwd });
+  } catch (error) {
+    const message = String(error);
+    if ((!cwd && (error?.code === "ENOENT" || /ENOENT|no such file or directory/i.test(message))) ||
+        /\bsh\b.*(?:not found|not installed)|unsupported (?:api|exec)|exec is not a function/i.test(message)) {
+      missingTools.add(on);
+    }
+    throw error;
+  }
+  if (result.code === 127 || (result.code !== 0 && /\b(sh|base64): (command )?not found/i.test(result.stderr))) missingTools.add(on);
+  if (result.code !== 0) throw new Error(result.stderr || "Icon probe failed");
+  return result.stdout;
 }
 
-async function finishLook(on, root, hit, fallback) {
-  const first = async (paths) => (await exec("sh", ["-c", 'for f; do [ -f "$f" ] && { printf %s "$f"; exit; }; done', "sh", ...paths], { cwd: root, on })).stdout || null;
+async function shellIcons(on, dirs) {
+  if (missingTools.has(on)) return [];
+  const out = (await shell(on, ICON_SCAN, dirs)).split("\0");
+  if (out.length !== 3 * dirs.length + 1) return [];
+  return Promise.all(dirs.map((_, i) => {
+    const [root, hit, fallback] = out.slice(i * 3, i * 3 + 3);
+    const first = paths => shell(on, 'for f; do [ -f "$f" ] && { printf %s "$f"; exit; }; done; exit 0', paths, root);
+    const read = async file => Buffer.from((await shell(on, 'base64 < "$1"', [file], root)).replace(/\s+/g, ""), "base64");
+    return finishLook(on, root, hit, fallback, first, read).catch(() => undefined);
+  }));
+}
+
+const slashes = path => path.replace(/\\/g, "/");
+async function localIcon(cwd) {
+  let top = cwd;
+  try {
+    const git = await exec("git", ["rev-parse", "--show-toplevel"], { cwd, on: null });
+    if (git.code === 0 && git.stdout.trim()) top = git.stdout.trim();
+  } catch {} // Git is optional.
+  const root = slashes(top).replace(/\/+$/, "");
+  const first = async paths => {
+    for (const file of paths) if (await fs.exists(root + "/" + file)) return file;
+    return null;
+  };
+  const read = async file => Buffer.from(await fs.readFile(root + "/" + file));
+  return finishLook(null, root, await first(PLACES), null, first, read);
+}
+
+// null means a completed search with no icon. undefined leaves the cache intact.
+async function lookUpAll(on, dirs) {
+  const windows = window()?.platform === "windows";
+  if (on != null || (windows && settings()?.wsl)) return shellIcons(on, dirs);
+  const rejected = [];
+  const icons = await Promise.all(dirs.map((dir, i) => localIcon(dir).catch(() => {
+    rejected.push(i);
+    return undefined;
+  })));
+  if (!windows && rejected.length) {
+    const fallback = await shellIcons(on, rejected.map(i => dirs[i])).catch(() => []);
+    rejected.forEach((i, j) => { icons[i] = fallback[j] ?? undefined; });
+  }
+  return icons;
+}
+
+async function finishLook(on, root, hit, fallback, first, read) {
   for (const page of PAGES) {
     if (hit) break;
-    const link = linkedIcon((await readTextFile(`${root}/${page}`, { on })) ?? ""), href = link?.replace(/^\//, "");
-    // Inside the folder only, as T3 keeps it.
-    if (!href || href.split("/").includes("..")) continue;
+    const source = await readTextFile(root + "/" + page, { on }).catch(() => undefined);
+    if (source === undefined) return undefined;
+    const link = slashes(linkedIcon(source ?? "") ?? "");
+    const href = link.replace(/^\//, "");
+    if (!href || link.startsWith("//") || /^[a-z]:/i.test(href) || href.split("/").includes("..")) continue;
     // A page in a subfolder is a Vite root, as T3 has it: a relative href is in that folder, an absolute one in its public/.
     const dir = page.endsWith(".html") && page.includes("/") ? page.slice(0, page.lastIndexOf("/")) : null;
     hit = await first([`public/${href}`, href, ...(dir ? [link.startsWith("/") ? `${dir}/public/${href}` : `${dir}/${href}`] : [])]);
   }
-  hit ||= fallback;
+  hit ||= fallback ?? await first([FLUTTER_ICON]);
   if (!hit) return null;
   const dot = hit.lastIndexOf(".");
   const ext = dot > hit.lastIndexOf("/") ? hit.slice(dot).toLowerCase() : "";
   if (!ICON_EXTS.has(ext)) return null;
-  const r = await exec("sh", ["-c", 'base64 < "$1"', "sh", hit], { cwd: root, on });
-  if (r.code !== 0) return null;
-  const bytes = Buffer.from(r.stdout.replace(/\s+/g, ""), "base64");
+  const bytes = await read(hit);
+  // A local cache failure cannot be fixed by retrying the source through sh.
+  return cacheIcon(bytes, ext).catch(() => undefined);
+}
+
+async function cacheIcon(bytes, ext) {
   // Named by its content: a changed icon is a new file, so nothing keeps showing the old one.
   const name = `cache/t3-icons/${createHash("sha256").update(bytes).digest("hex").slice(0, 16)}${ext}`;
   if (!(await fs.exists(`${appHome()}/${name}`))) {
@@ -160,17 +221,25 @@ export const newTab = (s) => {
 
 // Shared KEY.spaceIcons: [machine, folder] -> the copy's path or null, so every mod shows what one found.
 // shortcut: folders with an icon that no space uses any more stay listed; prune them if the list ever grows noticeably.
-const looked = () => (globalThis.t3ProjectLooked ??= new Map()); // [machine, folder] -> when any copy last looked
+const looked = () => (globalThis.deliveryRadarProjectLooked ??= new Map()); // [machine, folder] -> when any copy last looked
 const lastIcon = new Map(); // space -> its icon where it last had an answer
 const iconKey = (s, ps) => JSON.stringify([s.machine ?? null, placeOf(s, ps)]);
 const iconsOf = (ps) => (ps ? drawOf(ps).icons ??= shared(KEY.spaceIcons) ?? {} : shared(KEY.spaceIcons) ?? {});
-const fontOf = (ps) => (ps ? drawOf(ps).font ??= settings().font_family ?? "JetBrains Mono" : settings().font_family ?? "JetBrains Mono");
+const fontOf = (ps) => (ps ? drawOf(ps).font ??= settings()?.font_family ?? "JetBrains Mono" : settings()?.font_family ?? "JetBrains Mono");
 function projectIcon(s, ps, follow) {
   const folder = placeOf(s, ps);
   if (!folder) return null;
   const key = iconKey(s, ps), icons = iconsOf(ps), known = icons[key] ?? null;
   if (checking()) return known;
   const seen = looked();
+  if (s.machine != null) {
+    const machine = machines().find(m => m.name === s.machine);
+    if (machine?.connected === false || (machine?.layout && machine.layout !== "ready")) {
+      missingTools.delete(s.machine);
+      seen.delete(key);
+      return known;
+    }
+  }
   // As T3's cache: a missing icon is looked for again sooner than a found one.
   const stale = !seen.has(key) || Date.now() - seen.get(key) > (known ? 600000 : 60000);
   if (stale && !(follow && key in icons)) {
@@ -200,7 +269,7 @@ async function scanIcons(on) {
   try {
     const found = await lookUpAll(on, batch.map(([, folder]) => folder));
     publishIcons(batch.map(([key], i) => [key, found[i]]).filter(([, icon]) => icon !== undefined));
-  } catch {} // a machine away, no sh: the next look tries again
+  } catch {} // Keep the previous answer through transport or tool failures.
   if (iconsDue.has(on)) scanIcons(on);
   else iconScans.delete(on);
 }

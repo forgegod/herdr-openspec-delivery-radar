@@ -3,7 +3,7 @@
 
 import { View } from "gpui-kit";
 import { v_flex, InputState, ScrollHandle } from "gpui-base";
-import { agents, terminals, panes, spaces, focused, theme, shared, setShared, setAgentOrder, props, nextCommand, settings, layout, window } from "herdr";
+import { checking, agents, terminals, panes, spaces, focused, theme, shared, setShared, setAgentOrder, props, nextCommand, settings, layout, window } from "herdr";
 import { modStatus, programOf } from "./name.js";
 import { descendants, ownStatus, stillSettled, terminalByAddress } from "./tree.js";
 import { inboxFacts } from "./facts.js";
@@ -46,7 +46,7 @@ export default class Inbox extends View {
   }
 
   init(_props, cx) {
-    if (props()?.customSnooze) return initCustom(this, cx);
+    if (!checking() && props()?.customSnooze) return initCustom(this, cx);
     stopsInit(this, cx);
     this.worktrees = inboxWorktrees();
     this.listScroll = ScrollHandle.new();
@@ -95,6 +95,10 @@ export default class Inbox extends View {
     cx.bind_keys(SEARCH_KEYS);
     // Takes the keyboard while a row is lifted, so Esc can put it back.
     this.keys = cx.focus_handle();
+    if (!checking()) this.startUpdates(cx);
+  }
+
+  startUpdates(cx) {
     // A Working time is drawn again once it reads differently (`clockAt`, list-view.js).
     // Render says when again each time, so a list hidden meanwhile draws nothing.
     cx.timer.every(1000, (cx) => {
@@ -109,9 +113,9 @@ export default class Inbox extends View {
     cx.timer.every(60000, (cx) => {
       if (inboxVisible()) cx.notify();
     });
-    // `t3-inbox.settle`: the settle key standalone (keys.json); the layout binds `t3-tabs.settle`, which the tab bar handles even when hidden.
-    // `t3-inbox.custom-snooze:<address>:<wake ms>`: the Custom dialog, a copy of this mod with no loop of its own.
-    // `t3-inbox.undo`: the undo notice's Undo, when the sidebar footer (t3-chrome) shows it.
+    // `delivery-radar.settle`: the settle key standalone (keys.json); the layout binds `t3-tabs.settle`, which the tab bar handles even when hidden.
+    // `delivery-radar.custom-snooze:<address>:<wake ms>`: the Custom dialog, a copy of this mod with no loop of its own.
+    // `delivery-radar.undo`: the undo notice's Undo, when the sidebar footer (t3-chrome) shows it.
     cx.spawn(async (cx) => {
       for (;;) {
         const command = await nextCommand();
@@ -221,7 +225,7 @@ export default class Inbox extends View {
   }
 
   customSnooze(answer, cx) {
-    inboxActions(this, this.compute(cx)).customSnooze(answer, cx);
+    if (!checking()) inboxActions(this, this.compute(cx)).customSnooze(answer, cx);
   }
 
   track(list, all, now, cx) {
@@ -236,6 +240,7 @@ export default class Inbox extends View {
 
   // Shown at once; the label comes back from the core a moment later.
   setLabel(key, addr, value, cx, failed = null) {
+    if (checking()) return;
     this.pending[key][addr] = value;
     const slot = `${key} ${addr}`, w = this.writing[slot] ?? (this.writing[slot] = { out: 0, unsure: false });
     // Overlapping writes can land either way round: keep the last intent until all have answered, then say it again.
@@ -271,7 +276,7 @@ export default class Inbox extends View {
   compute(cx, publish = true, parts = sidebarParts(layout())) {
     const now = Date.now();
     const runs = agents(), all = terminals(), ps = panes(), sp = spaces(), f = focused();
-    // `pane:<id>` is a mod card's address, in t3-inbox.rows too. Docked alone, keep the original one-card-per-agentless-tab rule.
+    // `pane:<id>` is a mod card's address, in delivery-radar.rows too. Docked alone, keep the original one-card-per-agentless-tab rule.
     // Home's mod is no one's work, whatever it reports.
     const homeSpace = shared(KEY.home), withHome = props()?.home, modPanes = new Map();
     for (const p of ps) if (p.mod) { const xs = modPanes.get(p.tab); if (xs) xs.push(p); else modPanes.set(p.tab, [p]); }
@@ -318,7 +323,7 @@ export default class Inbox extends View {
       const label = this.pending.settled[a.address] ?? term.get(a.address)?.labels?.settled;
       if (label && !stillSettled({ labels: { settled: label }, turn: term.get(a.address)?.turn }, ownStatus(a.status, a.address, all), kids.get(a.address))) this.setLabelDue("settled", a.address, "", cx);
     }
-    // Pins are shared across Inbox and Agents; pruning here covers default Inbox mode and standalone herdr-t3-inbox too.
+    // Pins are shared across Inbox and Agents; pruning here covers default Inbox mode and standalone Delivery Radar too.
     const pins = prunePins(all);
     const wake = (a, cx) => this.setLabel("snoozed", a.address, "", cx);
     // A snooze ends on a failure in its tree (a program's error doesn't stay said), a new turn in view (the person gave
@@ -374,10 +379,10 @@ export default class Inbox extends View {
   }
 
   render(cx) {
-    if (props()?.customSnooze) return customView(this);
+    if (!checking() && props()?.customSnooze) return customView(this);
     const t = theme(), zoom = Number(settings()?.zoom) || 1;
     const model = this.compute(cx, false), { pinned, out, busyRows, napRows, inView, inboxMode, work, nap, put } = model;
-    const tree = v_flex().id("t3-inbox-root").relative().size_full().min_h(0).bg(t.chrome).text_size(14)
+    const tree = v_flex().id("delivery-radar-root").relative().size_full().min_h(0).bg(t.chrome).text_size(14)
       .on_size_change((size) => { this.height = size.height / zoom; this.width = size.width / zoom; });
     const cards = [...pinned, ...out, ...busyRows], ordered = [...pinned, ...out, ...work, ...nap, ...put];
     let drawn = new Set();

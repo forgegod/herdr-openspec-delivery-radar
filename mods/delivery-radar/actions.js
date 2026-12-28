@@ -1,4 +1,4 @@
-import { focused, run, shared, props, notify, openOverlay } from "herdr";
+import { checking, focused, run, shared, props, notify, openOverlay } from "herdr";
 import { focusAgent, focusPane } from "./zoom.js";
 import { detailsFor } from "./details.js";
 import { t3Options } from "./layout-options.js";
@@ -93,10 +93,11 @@ export function inboxActions(view, model) {
   // As T3's pick: a duration counts from the click; a time that passed since the menu was drawn is refused.
   const pick = (a, p, cx) => {
     if (p.custom) {
+      if (checking()) return;
       // A dialog covers the card, and nothing reports leaving it until the pointer moves.
       view.napMenu = view.hovered = view.hot = null;
       detailsFor(view, null, cx);
-      openOverlay({ mod: "t3-inbox", kind: "dialog", frame: "none", width: 384, props: { customSnooze: a.address } });
+      openOverlay({ mod: "delivery-radar", kind: "dialog", frame: "none", width: 384, props: { customSnooze: a.address } });
       return;
     }
     const at = p.hours ? Date.now() + p.hours * 3600000 : p.at;
@@ -106,6 +107,7 @@ export function inboxActions(view, model) {
   };
   // Called with a fresh model when the Custom dialog answers. Its tree may now need the person.
   const customSnooze = (answer, cx) => {
+    if (checking()) return;
     const i = answer.lastIndexOf(":"), at = Number(answer.slice(i + 1)), a = every.find((x) => x.address === answer.slice(0, i));
     if (a && term.has(a.address) && state(a) !== "blocked" && at > Date.now()) snooze(a, at, cx);
   };

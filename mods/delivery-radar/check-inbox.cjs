@@ -50,7 +50,7 @@ function lineOf(node, text) {
   return null;
 }
 
-function fixture() {
+function fixture(overrides = {}) {
   /** @type {any} */ const f = { watches: [], tick() { for (const w of [...f.watches]) if (!w.cancelled) w.fn(cx); }, pointer: { x: 0, y: 0 }, active: true, now: 1000, rows: [], terms: [], order: [], calls: [], jobs: [], timers: [], data: new Map(), pins: [], mode: "inbox", notifications: [], state: {}, options: {}, labelled: [], writes: [], orderWrites: 0 };
   let receive;
   // The real Date, with its clock at f.now.
@@ -101,11 +101,12 @@ function fixture() {
     run: (...args) => f.calls.push(args), notify: (n) => f.notifications.push(n), openOverlay() {}, closeOverlay() {},
     hc: async (args) => { f.labelled.push(args.join(" ")); return { code: 0 }; }, nextCommand: () => new Promise((resolve) => { receive = resolve; }),
     t3Notice: { current: null, gen: 0 },
+    ...overrides,
   };
   // name.js is the fake above: these cards are titled by what each test sets.
   const src = bundle(__dirname, "main.js", new Set(["name.js"]));
   const context = vm.createContext(env);
-  vm.runInContext(src, context, { filename: "t3-inbox/main.js" });
+  vm.runInContext(src, context, { filename: "delivery-radar/main.js" });
   f.context = context;
   f.mod = new context.Mod(); f.mod.init({}, cx);
   f.loadAgents = () => {
@@ -148,9 +149,9 @@ function fixture() {
   // Label writes run as jobs; the core's copy is what the next render reads.
   f.flush = () => { for (const job of f.jobs.splice(0)) job(cx); };
   f.command = async (name) => {
-    assert.ok(name.startsWith("t3-inbox."), `not an Inbox command: ${name}`);
+    assert.ok(name.startsWith("delivery-radar."), `not an Inbox command: ${name}`);
     assert.ok(receive, "the mod is waiting for commands");
-    receive(name.slice("t3-inbox.".length));
+    receive(name.slice("delivery-radar.".length));
     await new Promise(setImmediate);
     f.flush();
   };
@@ -260,7 +261,7 @@ test("a pinned Settle leaves Pinned immediately through the card, key or drop, w
     else if (via === "key") { p.focused = true; f.settle(); }
     else {
       f.mod.drag = { from: "P", moved: true, y: 400, grab: 10, height: 82, target: { section: "settled" } }; f.render();
-      f.event("t3-inbox-root", "on_mouse_up:left");
+      f.event("delivery-radar-root", "on_mouse_up:left");
     }
     f.flush(); f.render();
     assert.deepEqual(f.pins, ["Q"], `${via}: the pin goes before the core answers`);
@@ -271,7 +272,7 @@ test("a pinned Settle leaves Pinned immediately through the card, key or drop, w
 
 test("only the agent in view advertises the settle key, the layout's or the standalone Inbox's", () => {
   const f = fixture(), a = f.add("A"), b = f.add("B"); a.focused = true;
-  f.context.keys = () => [{ action: "t3-tabs.settle", keys: "cmd-shift-s" }, { action: "t3-inbox.settle", keys: "cmd-x" }];
+  f.context.keys = () => [{ action: "t3-tabs.settle", keys: "cmd-shift-s" }, { action: "delivery-radar.settle", keys: "cmd-x" }];
   const label = (id) => {
     f.mod.hovered = id; f.render(); f.mod.hot = `settle-${id}`;
     f.event(`tip-over-settle-${id}`, "on_hover", true); f.render(f.now + 150);
@@ -279,7 +280,7 @@ test("only the agent in view advertises the settle key, the layout's or the stan
   };
   assert.ok(label("A").includes("Settle agent (⇧⌘S)"));
   assert.ok(!label("B").join("").includes("⇧⌘S"), "the key acts on A, so B has no key hint");
-  f.context.keys = () => [{ action: "t3-inbox.settle", keys: "cmd-shift-s" }];
+  f.context.keys = () => [{ action: "delivery-radar.settle", keys: "cmd-shift-s" }];
   assert.ok(label("A").includes("Settle agent (⇧⌘S)"), "standalone, the Inbox's own command holds the key");
   f.context.keys = () => [{ action: "t3-tabs.settle", keys: "cmd-shift-s" }];
   const unsettle = () => {
@@ -534,7 +535,7 @@ test("unpinning previews the same recent order the cards use, including equal ti
     const f = fixture(); f.add(id, "idle", time); f.add("C", "idle", 200); f.add("A", "idle", 200); f.pins = [id];
     f.render(); f.mod.drag = { from: id, moved: true, y: 100, grab: 10, height: 60, target: { section: "active" } }; f.render();
     assert.ok(find(f.tree, `gap-${gap}`).style.h[0] > 0, id);
-    f.event("t3-inbox-root", "on_mouse_up:left"); f.render();
+    f.event("delivery-radar-root", "on_mouse_up:left"); f.render();
     assert.deepEqual(f.active(), order, id);
   }
 });
@@ -591,7 +592,7 @@ test("a turn that ended unseen is news; unsettling doesn't land on Working", () 
   assert.deepEqual(f.working(), []); assert.deepEqual(f.order, ["A", "B"]);
 });
 
-// Synced alone to herdr-t3-inbox, there's no agents list to load.
+// Synced alone to Delivery Radar, there's no agents list to load.
 const lists = fs.existsSync(path.join(__dirname, "../t3-agents/main.js"));
 // A hidden list isn't drawn, so whichever draws sets it.
 test("the sidebar list in view sets agent.next order", { skip: !lists && "t3-agents isn't here" }, () => {
@@ -607,14 +608,14 @@ test("a layout Inbox keeps computing while hidden, writes only changes and leave
   const tick = () => f.watches.find(w => w.ms === 1000).fn(f.cx);
   f.mod.render = () => { throw new Error("a hidden copy must not draw"); };
   a.status = "blocked"; f.now = 2000; tick();
-  assert.deepEqual([...f.state["t3-inbox.rows"].order], ["A", "B"]);
+  assert.deepEqual([...f.state["delivery-radar.rows"].order], ["A", "B"]);
   const before = [f.writes.length, f.orderWrites]; tick(); tick();
   assert.deepEqual([f.writes.length, f.orderWrites], before, "unchanged data redraws no other mod and resets no navigation");
   f.mode = "lists"; f.order = ["Lists"]; a.status = "working"; tick();
   assert.deepEqual(f.order, ["Lists"]);
-  assert.deepEqual([...f.state["t3-inbox.rows"].order], ["A", "B"], "inactive Inbox publishes no rows");
+  assert.deepEqual([...f.state["delivery-radar.rows"].order], ["A", "B"], "inactive Inbox publishes no rows");
   f.mode = "inbox"; tick();
-  assert.deepEqual([...f.state["t3-inbox.rows"].order], ["B"]);
+  assert.deepEqual([...f.state["delivery-radar.rows"].order], ["B"]);
 });
 
 test("a hidden tick asks the host for the layout, the window, Home and its props once each, however many spaces, tabs and snoozes there are", () => {
@@ -631,7 +632,7 @@ test("a hidden tick asks the host for the layout, the window, Home and its props
   }
   f.watches.find((w) => w.ms === 1000).fn(f.cx);
   assert.deepEqual([asked.layout, asked.window, asked["t3-tabs.home"], asked.props], [1, 1, 1, 2], "props: the tick's own look, and the pass's");
-  assert.deepEqual([...f.state["t3-inbox.rows"].order], ["pane:pm", "A"], "the same rows");
+  assert.deepEqual([...f.state["delivery-radar.rows"].order], ["pane:pm", "A"], "the same rows");
 });
 
 test("a drag changing the settled page publishes its drawn rows only once, then causes no redraw loop", () => {
@@ -640,9 +641,9 @@ test("a drag changing the settled page publishes its drawn rows only once, then 
   f.mod.open = true; f.mod.limit = 1; f.render();
   f.mod.drag = { from: "B", moved: true, target: { section: "active" }, height: 36 };
   f.writes.length = 0; f.render();
-  assert.equal(f.writes.filter(k => k === "t3-inbox.rows").length, 1);
+  assert.equal(f.writes.filter(k => k === "delivery-radar.rows").length, 1);
   f.writes.length = 0; f.render();
-  assert.equal(f.writes.filter(k => k === "t3-inbox.rows").length, 0);
+  assert.equal(f.writes.filter(k => k === "delivery-radar.rows").length, 0);
 });
 
 test("a layout Inbox and tab-bar share instant Undo while hidden or behind Lists", { skip: !fs.existsSync(path.join(__dirname, "../t3-tabs/main.js")) }, async () => {
@@ -735,7 +736,7 @@ test("a card waiting on the person leads the cards, however long it has waited; 
   const g = fixture(); g.add("Stuck", "blocked", 100); g.add("Seen", "idle", 200); g.add("P", "idle", 900); g.pins = ["P"];
   g.render(1000); g.mod.drag = { from: "P", moved: true, y: 100, grab: 10, height: 60, target: { section: "active" } }; g.render(1000);
   assert.ok(find(g.tree, "gap-Seen").style.h[0] > 0);
-  g.event("t3-inbox-root", "on_mouse_up:left"); g.render(1000);
+  g.event("delivery-radar-root", "on_mouse_up:left"); g.render(1000);
   assert.deepEqual(g.active(), ["Stuck", "P", "Seen"]);
 });
 
@@ -875,7 +876,7 @@ test("Inbox Search replaces every shelf with compact results without changing no
   f.label("match-snoozed", "snoozed", "6000000"); f.label("match-settled", "settled", "500:0");
   for (let i = 0; i < 11; i++) { const a = f.add(`old${i}`); f.label(a.address, "settled", `${600 + i}:0`); }
   f.mod.pick({ id: "s1" }, false, f.cx);
-  const search = searchInbox(f), normalOrder = f.order, nav = JSON.stringify(f.state["t3-inbox.rows"]), writes = f.orderWrites;
+  const search = searchInbox(f), normalOrder = f.order, nav = JSON.stringify(f.state["delivery-radar.rows"]), writes = f.orderWrites;
   search.query("MaTcH");
   assert.deepEqual(searchResults(f), ["match-active", "match-working", "match-snoozed", "match-settled"]);
   for (const id of [...shelfHeaders, "card-match-active", "slim-match-settled", "settled-more"]) assert.equal(find(f.tree, id), null, id);
@@ -885,7 +886,7 @@ test("Inbox Search replaces every shelf with compact results without changing no
   assert.equal(result.handlers["on_mouse_down:right"], undefined, "a result has no card menu");
   assert.deepEqual([f.mod.workOpen, f.mod.napOpen, f.mod.open, f.mod.limit], [false, false, false, 10]);
   assert.deepEqual(f.calls, []);
-  assert.deepEqual([f.order, JSON.stringify(f.state["t3-inbox.rows"]), f.orderWrites, f.data.get("scope")], [normalOrder, nav, writes, '["s1"]']);
+  assert.deepEqual([f.order, JSON.stringify(f.state["delivery-radar.rows"]), f.orderWrites, f.data.get("scope")], [normalOrder, nav, writes, '["s1"]']);
   search.key("up"); f.render();
   assert.deepEqual(find(f.tree, "search-result-match-settled").style.aria_selected, [true], "Up wraps the first result to the last");
   assert.ok(find(find(f.tree, "inbox-search-results").items[f.reveals.at(-1)], "search-result-match-settled"), "Up reveals that exact result");
@@ -1048,7 +1049,7 @@ test("a plain click on a settled row's undo or on Settle leaves no sweep behind 
     f.event(id, "on_mouse_down:left");
     // The button's click stops its release there: the sidebar's own mouse-up never comes.
     f.event(id, "on_click"); f.render(1100);
-    f.event("t3-inbox-root", "on_mouse_move", { position: { x: 20, y: 300 } });
+    f.event("delivery-radar-root", "on_mouse_move", { position: { x: 20, y: 300 } });
     assert.equal(f.keys, undefined, `${id}: the sidebar doesn't take the keyboard`); assert.equal(f.mod.sweep, null, id);
   }
   f.event("card-C", "on_click");
@@ -1105,7 +1106,7 @@ test("Inbox shows a verified linked Worktree icon by its branch and the path onl
   assert.equal(find(f.tree, "worktree-A"), null, "the main checkout has no indicator");
   const icon = find(lineOf(f.tree, "topic"), "worktree-B"), label = "Worktree: other checkout (topic)";
   assert.ok(icon, "linked checkout from a nested cwd has a mark on the branch line");
-  assert.ok(kit.walk(icon).some((n) => n.kind === "mods/t3-inbox/icons/folder-git-2.svg"), "FolderGit2 glyph");
+  assert.ok(kit.walk(icon).some((n) => n.kind === "mods/delivery-radar/icons/folder-git-2.svg"), "FolderGit2 glyph");
   assert.doesNotMatch(texts(find(f.tree, "card-B")).join("\n"), /Worktree|other checkout/);
   assert.equal(find(f.tree, "worktree-C"), null, "no extra metadata row in the detached checkout");
   assert.equal(seen.filter(([, args]) => args.includes("worktree")).length, 1);
@@ -1250,7 +1251,7 @@ test("a dropped row slides from where it was let go, and nothing moves while dra
   f.render(1050);
   assert.equal(flyOf(f, "B").key, "fly-B-0", "dragging: the lanes' gaps move, the rows don't fly");
   // Let go, from where the ghost was (390, below the list's top row), in the list's terms. B isn't the one in view.
-  f.event("t3-inbox-root", "on_mouse_up:left"); f.render(1100);
+  f.event("delivery-radar-root", "on_mouse_up:left"); f.render(1100);
   const b = flyOf(f, "B"), y = f.mod.motion.at.get("B").y;
   assert.deepEqual([b.key, b.style.top[0]], ["fly-B-1", 390 - 32 - y]);
 });
@@ -1259,16 +1260,16 @@ test("a dropped row slides from where it was let go, and nothing moves while dra
 test("at a zoom, the lifted row stays under the pointer and the gap is the card's height", () => {
   const f = fixture(); f.add("A", "idle", 300); f.add("B", "idle", 200); f.add("C", "idle", 100); f.mod.listH = 600;
   f.context.settings = () => ({ zoom: 2 }); f.render();
-  const leave = () => find(f.tree, "t3-inbox-root").handlers.on_hover(false, f.cx);
+  const leave = () => find(f.tree, "delivery-radar-root").handlers.on_hover(false, f.cx);
   const down = { position: { x: 40, y: 400 }, local_position: { x: 40, y: 60 }, bounds: { x: 0, y: 340, width: 500, height: 164 } };
   f.event("card-C", "on_mouse_down:left", down);
-  f.event("t3-inbox-root", "on_size_change", { width: 600, height: 1600 });
-  f.event("t3-inbox-root", "on_mouse_move", { position: { x: 40, y: 900 }, local_position: { x: 40, y: 900 }, bounds: { x: 0, y: 0, width: 600, height: 1600 } });
+  f.event("delivery-radar-root", "on_size_change", { width: 600, height: 1600 });
+  f.event("delivery-radar-root", "on_mouse_move", { position: { x: 40, y: 900 }, local_position: { x: 40, y: 900 }, bounds: { x: 0, y: 0, width: 600, height: 1600 } });
   f.mod.drag.target = { section: "pinned", before: null }; f.render();
   assert.equal(find(f.tree, "drag-ghost").style.top[0], (900 - 60) / 2, "in the values top() scales");
   assert.equal(find(f.tree, "gap-head-pinned").style.h[0], 164 / 2 + 5);
   // Measured as drawn too, a press near the bottom of the 1600 drawn is near the bottom, off the edge it lands.
-  f.event("t3-inbox-root", "on_mouse_move", { position: { x: 300, y: 1590 }, local_position: { x: 300, y: 1590 }, bounds: { x: 0, y: 0, width: 600, height: 1600 } });
+  f.event("delivery-radar-root", "on_mouse_move", { position: { x: 300, y: 1590 }, local_position: { x: 300, y: 1590 }, bounds: { x: 0, y: 0, width: 600, height: 1600 } });
   f.render(); leave();
   assert.deepEqual(f.pins, ["C"], "it lands where its badge said");
   f.pins = []; f.render(2000);
@@ -1276,7 +1277,7 @@ test("at a zoom, the lifted row stays under the pointer and the gap is the card'
   assert.equal(f.mod.cardH, 82);
   f.mod.dropped = 0;
   f.event("card-A", "on_mouse_down:left", down);
-  f.event("t3-inbox-root", "on_mouse_move", { position: { x: 5, y: 800 }, local_position: { x: 5, y: 800 }, bounds: { x: 0, y: 0, width: 600, height: 1600 } });
+  f.event("delivery-radar-root", "on_mouse_move", { position: { x: 5, y: 800 }, local_position: { x: 5, y: 800 }, bounds: { x: 0, y: 0, width: 600, height: 1600 } });
   f.mod.drag.target = { section: "pinned", before: null }; f.render();
   leave();
   assert.deepEqual(f.pins, [], "off a side it goes back");
@@ -1468,7 +1469,7 @@ for (const before of ["no draw", "stale draw", "busy", "settled"]) {
     f.rows[0] = { ...a, focused: false };
     f.rows[1] = { ...b, focused: true, status: before === "busy" ? "working" : b.status };
     if (before === "settled") f.label("B", "settled", "500:0");
-    await f.command("t3-inbox.settle");
+    await f.command("delivery-radar.settle");
     assert.deepEqual(f.labelled, before === "busy" ? [] : [before === "settled" ? "label B settled=" : "label B settled=1000:0"]);
   });
 }
@@ -1488,7 +1489,7 @@ test("a mod pane in view beside an agent, a review split off it, lights that age
   f.context.focused = () => ({ pane: "pm", tab: "tb", terminal: null, agent: "A" }); f.render();
   assert.ok("bg" in find(f.tree, "card-B").style, "Herdr's fallback is another tab's agent: the tab's first");
   assert.ok(!("bg" in find(f.tree, "card-A").style) && !("bg" in find(f.tree, "card-C").style));
-  assert.equal(f.state["t3-inbox.rows"].view, "B");
+  assert.equal(f.state["delivery-radar.rows"].view, "B");
   f.context.focused = () => ({ pane: "pm", tab: "tb", terminal: null, agent: "C" }); f.render();
   assert.ok("bg" in find(f.tree, "card-C").style, "the agent chosen in that tab, if there is one");
 });
@@ -1530,7 +1531,7 @@ test("a layout gives a split Review its own card and focus even beside a focused
   assert.ok(find(f.tree, REVIEW) && find(f.tree, "card-A"));
   assert.ok("bg" in find(f.tree, REVIEW).style);
   assert.ok(!("bg" in find(f.tree, "card-A").style));
-  assert.equal(f.state["t3-inbox.rows"].view, "pane:pm");
+  assert.equal(f.state["delivery-radar.rows"].view, "pane:pm");
   f.settle();
   assert.deepEqual(plain(f.calls), [["t3-tabs.close-pane:pm", null]], "Review returns through its close path, without Home or a label");
   assert.deepEqual(plain(f.mod.pending), { settled: {}, snoozed: {} });
@@ -1678,7 +1679,7 @@ test("with a Home, an agent put away in the background moves nothing, nor does t
 test("from Home the next key opens the top card: nothing is in view", () => {
   const f = fixture(); f.add("A", "idle", 300); f.add("B", "idle", 200);
   atHome(f); f.render();
-  assert.deepEqual(plain(f.state["t3-inbox.rows"]), { order: ["A", "B"], view: null, cards: 2 });
+  assert.deepEqual(plain(f.state["delivery-radar.rows"]), { order: ["A", "B"], view: null, cards: 2 });
 });
 
 test("the agents list lights no one on a mod pane with no agent in its tab, and lights the one beside it", { skip: !lists && "t3-agents isn't here" }, () => {
@@ -1716,7 +1717,7 @@ test("the keys walk a review's card in the order drawn; Herdr's agent.next knows
   const f = fixture(); f.add("A", "idle", 300); f.add("W", "working", 200); f.add("C", "idle", 100); f.review();
   f.mod.workOpen = true; f.terms[2].labels.settled = "500:0"; f.mod.open = true;
   f.context.focused = () => ({ pane: "pm", tab: "tr", terminal: null, agent: "A" }); f.render();
-  const rows = f.state["t3-inbox.rows"];
+  const rows = f.state["delivery-radar.rows"];
   assert.deepEqual([...rows.order], ["pane:pm", "A", "W", "C"]);
   assert.equal(rows.view, "pane:pm");
   assert.deepEqual([...f.order], ["A", "W", "C"]);
@@ -1726,11 +1727,11 @@ test("the space filter hides a review's card, and one brought into view from els
   const f = fixture(); f.add("A", "idle", 300); f.review("pm", "tr", "s2");
   f.mod.scope = ["s1"]; f.render();
   assert.equal(find(f.tree, REVIEW), null);
-  assert.ok(!f.state["t3-inbox.rows"].order.includes("pane:pm"));
+  assert.ok(!f.state["delivery-radar.rows"].order.includes("pane:pm"));
   f.context.focused = () => ({ pane: "pm", tab: "tr", terminal: null, agent: "A" }); f.render(); f.render();
   assert.deepEqual([...f.mod.scope], [], "or the keys would have nowhere to go from it");
   assert.ok(find(f.tree, REVIEW));
-  assert.equal(f.state["t3-inbox.rows"].view, "pane:pm");
+  assert.equal(f.state["delivery-radar.rows"].view, "pane:pm");
 });
 
 test("a review closed fades where it was, and its record goes with it", () => {
@@ -1746,13 +1747,13 @@ test("a review closed fades where it was, and its record goes with it", () => {
 test("the rows the next and previous keys walk are the ones drawn, in order, with the one in view", () => {
   const f = fixture(), a = f.add("A", "idle", 300); f.add("B", "working", 200); f.add("C", "idle", 100); f.add("W", "working", 50);
   f.terms[2].labels.settled = "500:0"; a.focused = true; f.render();
-  assert.deepEqual(JSON.parse(JSON.stringify(f.state["t3-inbox.rows"])), { order: ["A"], view: "A", cards: 1 }, "folded shelves keep their rows out of the walk");
+  assert.deepEqual(JSON.parse(JSON.stringify(f.state["delivery-radar.rows"])), { order: ["A"], view: "A", cards: 1 }, "folded shelves keep their rows out of the walk");
   f.mod.workOpen = true; f.mod.open = true; f.render();
-  const rows = f.state["t3-inbox.rows"];
+  const rows = f.state["delivery-radar.rows"];
   assert.deepEqual([...rows.order].sort(), ["A", "B", "C", "W"]);
   assert.equal(rows.order[0], "A");
   assert.equal(rows.order.at(-1), "C", "Settled last, as drawn");
-  f.render(); assert.equal(f.state["t3-inbox.rows"], rows, "unchanged, it isn't written again: every write redraws every mod");
+  f.render(); assert.equal(f.state["delivery-radar.rows"], rows, "unchanged, it isn't written again: every write redraws every mod");
 });
 
 test("a hovered row that leaves the list (to the folded Working shelf) and comes back brings no card or Settle with it", () => {
@@ -1970,7 +1971,7 @@ test("Wake, pinning and Settle end a snooze; a pinned agent snoozes and keeps it
   // Pinning a snoozed agent wakes it: the drag does, as the agents list's pin does (it's the action's, not a pin seen later).
   f.label("B", "snoozed", String(3600000)); f.mod.listH = 600; f.render(6000);
   f.mod.drag = { from: "B", moved: true, y: 100, grab: 10, height: 30, target: { section: "pinned", before: null } }; f.render(7000);
-  f.event("t3-inbox-root", "on_mouse_up:left"); f.flush();
+  f.event("delivery-radar-root", "on_mouse_up:left"); f.flush();
   assert.equal(f.labelled.at(-1), "label B snoozed=");
   assert.deepEqual(f.pins, ["P", "B"]);
   f.mod.dropped = 0;
@@ -2003,13 +2004,13 @@ test("a drag wakes a row out of the shelf, with its badge; nothing drags in, and
   f.mod.drag = { from: "C", moved: true, y: 400, grab: 10, height: 82, target: { section: "active" } }; f.render();
   f.event("slim-A", "on_mouse_move");
   assert.equal(f.mod.drag.target, null);
-  f.event("t3-inbox-root", "on_mouse_up:left"); f.flush();
+  f.event("delivery-radar-root", "on_mouse_up:left"); f.flush();
   assert.deepEqual(f.labelled, []);
   // Out of it into Active.
   f.mod.drag = { from: "A", moved: true, y: 100, grab: 10, height: 30, target: { section: "active" } }; f.render();
   assert.ok(find(f.tree, "badge-wake"), "the lifted row says Wake");
   assert.ok(find(f.tree, "ghost-slim-A"));
-  f.event("t3-inbox-root", "on_mouse_up:left"); f.flush();
+  f.event("delivery-radar-root", "on_mouse_up:left"); f.flush();
   assert.deepEqual(f.labelled, ["label A snoozed="]);
   f.label("A", "snoozed", ""); f.mod.dropped = 0; f.render(2000);
   assert.deepEqual([f.active(), f.napping()], [["A", "C"], ["B"]]);
@@ -2018,15 +2019,15 @@ test("a drag wakes a row out of the shelf, with its badge; nothing drags in, and
   g.label("P", "snoozed", "3600000"); g.render();
   g.mod.drag = { from: "P", moved: true, y: 100, grab: 10, height: 30, target: { section: "active" } }; g.render();
   assert.ok(find(g.tree, "badge-wake"));
-  g.event("t3-inbox-root", "on_mouse_up:left"); g.flush();
+  g.event("delivery-radar-root", "on_mouse_up:left"); g.flush();
   assert.deepEqual([g.pins, g.labelled, g.mod.notice ?? null], [["P"], ["label P snoozed="], null]);
   // A sweep over the shelf's rows wakes them all.
   f.label("A", "snoozed", "3600000"); f.labelled.length = 0; f.render(3000); f.mod.hovered = "A"; f.render(3000);
   f.event("wake-A", "on_mouse_down:left");
-  f.event("t3-inbox-root", "on_mouse_move", { position: { x: 20, y: 300 } }); f.render(3000);
+  f.event("delivery-radar-root", "on_mouse_move", { position: { x: 20, y: 300 } }); f.render(3000);
   f.event("slim-B", "on_mouse_move"); f.render(3000);
   assert.ok(find(f.tree, "badge-wake"));
-  f.event("t3-inbox-root", "on_mouse_up:left"); f.flush();
+  f.event("delivery-radar-root", "on_mouse_up:left"); f.flush();
   assert.deepEqual(f.labelled, ["label A snoozed=", "label B snoozed="]);
 });
 
@@ -2053,11 +2054,11 @@ test("a run that stops under a snooze skips the grace, as a settled one's: awake
 test("the next and previous keys walk the shelf's rows when it's open, and only the one in view when it's folded", () => {
   const f = fixture(), a = f.add("A", "idle", 300); f.add("B", "idle", 200); f.add("C", "idle", 100);
   f.label("A", "snoozed", "3600000"); f.label("B", "snoozed", "3700000"); f.render();
-  assert.deepEqual(Array.from(f.state["t3-inbox.rows"].order), ["C"]);
+  assert.deepEqual(Array.from(f.state["delivery-radar.rows"].order), ["C"]);
   a.focused = true; f.render();
-  assert.deepEqual(Array.from(f.state["t3-inbox.rows"].order), ["C", "A"]);
+  assert.deepEqual(Array.from(f.state["delivery-radar.rows"].order), ["C", "A"]);
   f.mod.napOpen = true; f.render();
-  assert.deepEqual(Array.from(f.state["t3-inbox.rows"].order), ["C", "A", "B"]);
+  assert.deepEqual(Array.from(f.state["delivery-radar.rows"].order), ["C", "A", "B"]);
 });
 
 test("a duration counts from the click; a clock time that passed since the menu was drawn is refused", () => {
@@ -2206,13 +2207,13 @@ test("Undo puts back the pin it took, in its place, and leaves one made since", 
   // A drag's unpin too; one pinned again meanwhile is left alone.
   f.flush(); f.label("P", "settled", ""); f.mod.dropped = 0; f.render(7000); f.mod.listH = 600; f.render(7000);
   f.mod.drag = { from: "P", moved: true, y: 300, grab: 10, height: 30, target: { section: "active" } }; f.render(7000);
-  f.event("t3-inbox-root", "on_mouse_up:left"); f.render(7100);
+  f.event("delivery-radar-root", "on_mouse_up:left"); f.render(7100);
   assert.deepEqual([f.pins, f.mod.notice.action], [["Q", "B"], "Unpinned"]);
   f.pins = ["Q", "C", "B"]; f.mod.undo(f.cx);
   assert.deepEqual(f.pins, ["P", "Q", "C", "B"]);
   f.pins = ["Q", "P"]; f.render(7200);
   f.mod.drag = { from: "Q", moved: true, y: 300, grab: 10, height: 30, target: { section: "active" } }; f.render(7200);
-  f.event("t3-inbox-root", "on_mouse_up:left"); f.pins = ["Q", "P"]; f.mod.undo(f.cx);
+  f.event("delivery-radar-root", "on_mouse_up:left"); f.pins = ["Q", "P"]; f.mod.undo(f.cx);
   assert.deepEqual(f.pins, ["Q", "P"]);
 });
 
@@ -2232,7 +2233,7 @@ test("the settle key and a drag to Settled take a pinned agent too; Undo restore
   assert.deepEqual([f.pins, f.napping()], [["A"], []], "folded");
   f.mod.napOpen = true; f.mod.open = true; f.mod.listH = 600; f.render(1300);
   f.mod.drag = { from: "A", moved: true, y: 400, grab: 10, height: 30, target: { section: "settled" } }; f.render(1300);
-  f.event("t3-inbox-root", "on_mouse_up:left"); f.flush();
+  f.event("delivery-radar-root", "on_mouse_up:left"); f.flush();
   await new Promise(setImmediate);
   assert.deepEqual(f.pins, []);
   assert.equal(f.mod.notice.action, "Settled");
@@ -2248,9 +2249,9 @@ test("a sweep from a pinned card's Settle stays among the pins", async () => {
   const f = fixture(); f.add("P", "idle", 300); f.add("Q", "idle", 200); f.add("A", "idle", 100); f.pins = ["P", "Q"];
   f.render(); f.mod.hovered = "P"; f.render();
   f.event("settle-P", "on_mouse_down:left");
-  f.event("t3-inbox-root", "on_mouse_move", { position: { x: 20, y: 300 } }); f.render();
+  f.event("delivery-radar-root", "on_mouse_move", { position: { x: 20, y: 300 } }); f.render();
   f.event("card-A", "on_mouse_move"); f.event("card-Q", "on_mouse_move"); f.render();
-  f.event("t3-inbox-root", "on_mouse_up:left"); f.flush();
+  f.event("delivery-radar-root", "on_mouse_up:left"); f.flush();
   await new Promise(setImmediate);
   assert.deepEqual(f.pins, []);
   assert.deepEqual(f.labelled.map((l) => l.split("=")[0]), ["label P settled", "label Q settled"]);
@@ -2284,7 +2285,7 @@ test("Custom… opens the dialog; its answer snoozes as a preset does, with its 
   assert.equal(panel.filter((r) => r.key).length - 1, i, "last, under a separator");
   const opened = []; f.context.openOverlay = (o) => opened.push(o);
   f.event(`snooze-${i}-A`, "on_click"); f.flush();
-  assert.deepEqual([opened[0].mod, opened[0].kind, opened[0].props.customSnooze], ["t3-inbox", "dialog", "A"]);
+  assert.deepEqual([opened[0].mod, opened[0].kind, opened[0].props.customSnooze], ["delivery-radar", "dialog", "A"]);
   assert.deepEqual([f.mod.napMenu, f.labelled], [null, []]);
   f.mod.customSnooze("A:9000000", f.cx); f.flush();
   assert.deepEqual(f.labelled, ["label A snoozed=9000000"]);
@@ -2310,7 +2311,7 @@ for (const blocked of ["agent", "sub-agent"]) {
     assert.equal(opened[0].props.customSnooze, "A");
     if (blocked === "agent") f.rows[0] = { ...a, status: "blocked" };
     else f.terms.push({ address: "kid", parent: "A", status: "blocked", state: "live" });
-    await f.command("t3-inbox.custom-snooze:A:9000");
+    await f.command("delivery-radar.custom-snooze:A:9000");
     assert.deepEqual([f.labelled, f.calls, f.mod.notice ?? null], [[], [], null]);
   });
 
@@ -2381,7 +2382,7 @@ test("the Custom dialog says what's wrong, stays open, and on a good answer hand
   assert.deepEqual([d.unit, d.unitOpen, texts(find(tree, "custom-unit-button")).includes("Minutes")], ["minutes", false, true], "a click picks and closes");
   fire("custom-submit");
   assert.deepEqual(closed, ["o1"]);
-  assert.equal(f.calls.at(-1)[0], `t3-inbox.custom-snooze:A:${f.now + 1800000}`);
+  assert.equal(f.calls.at(-1)[0], `delivery-radar.custom-snooze:A:${f.now + 1800000}`);
 });
 
 test("the Custom dialog's calendar lets days gone by be seen but not picked, and turns the month", () => {
@@ -2489,10 +2490,10 @@ test("window deactivation cancels a valid drop and sweep near the bottom without
   for (const control of ["slim-A", "unsettle-A"]) {
     const f = fixture(); f.add("A"); f.add("B"); f.label("A", "settled", "500:0");
     f.mod.open = true; f.mod.hovered = "A"; f.render();
-    f.event("t3-inbox-root", "on_size_change", { width: 300, height: 800 });
+    f.event("delivery-radar-root", "on_size_change", { width: 300, height: 800 });
     f.event(control, "on_mouse_down:left");
     f.pointer = { x: 150, y: 790 };
-    f.event("t3-inbox-root", "on_mouse_move", { position: f.pointer, local_position: f.pointer, bounds: { x: 0, y: 0, width: 300, height: 800 } });
+    f.event("delivery-radar-root", "on_mouse_move", { position: f.pointer, local_position: f.pointer, bounds: { x: 0, y: 0, width: 300, height: 800 } });
     if (control === "slim-A") f.mod.drag.target = { section: "active" };
     f.render();
     f.active = false; f.tick(); f.flush();
@@ -2510,7 +2511,7 @@ for (const { surface, id, modifiers, prepare } of [
   const f = fixture(); f.add("A"); f.add("B");
   prepare(f); f.render();
   f.event(id, "on_mouse_down:left", { modifiers });
-  f.event("t3-inbox-root", "on_mouse_up:left", { modifiers });
+  f.event("delivery-radar-root", "on_mouse_up:left", { modifiers });
   f.event(id, "on_click", { modifiers }); f.render();
   assert.deepEqual({
     opens: plain(f.calls),
@@ -2563,10 +2564,10 @@ test("the pin button unpins without opening or dragging, and Undo puts the pin b
 test("a drag or sweep ends when its leave never comes, by the same rule as a leave", () => {
   const box = { x: 0, y: 0, width: 300, height: 800 };
   const lift = (f, x, y) => {
-    f.event("t3-inbox-root", "on_size_change", { width: 300, height: 800 });
+    f.event("delivery-radar-root", "on_size_change", { width: 300, height: 800 });
     f.event("slim-A", "on_mouse_down:left");
     f.pointer = { x, y };
-    f.event("t3-inbox-root", "on_mouse_move", { position: f.pointer, local_position: f.pointer, bounds: box });
+    f.event("delivery-radar-root", "on_mouse_move", { position: f.pointer, local_position: f.pointer, bounds: box });
   };
   const build = () => { const f = fixture(); f.add("A", "idle", 300); f.add("B", "idle", 200); f.label("A", "settled", "500:0"); f.mod.open = true; f.mod.listH = 600; f.render(); return f; };
   // Past the right edge from near it: back where it was, the keyboard back with it.
@@ -2587,16 +2588,16 @@ test("a drag or sweep ends when its leave never comes, by the same rule as a lea
   assert.equal(h.mod.drag, null);
   // The pointer stopped on the sidebar's edge heading out of the window, which reports no more: gone too.
   const k = build(); lift(k, 280, 400); k.render();
-  for (const y of [640, 700, 701]) { k.pointer = { x: 280, y }; k.event("t3-inbox-root", "on_mouse_move", { position: k.pointer, local_position: k.pointer, bounds: box }); }
+  for (const y of [640, 700, 701]) { k.pointer = { x: 280, y }; k.event("delivery-radar-root", "on_mouse_move", { position: k.pointer, local_position: k.pointer, bounds: box }); }
   k.tick(); assert.ok(k.mod.drag, "a slow last step isn't heading out");
   // One move reaches a row and then the root, and must count once for that step to show.
-  for (const y of [760, 795]) { k.pointer = { x: 280, y }; for (const id of ["slim-A", "t3-inbox-root"]) k.event(id, "on_mouse_move", { position: k.pointer, local_position: k.pointer, bounds: box }); }
+  for (const y of [760, 795]) { k.pointer = { x: 280, y }; for (const id of ["slim-A", "delivery-radar-root"]) k.event(id, "on_mouse_move", { position: k.pointer, local_position: k.pointer, bounds: box }); }
   k.tick(); assert.equal(k.mod.drag, null);
   // A sweep off a side: nothing it marked happens.
   const m = build(); m.mod.hovered = "A"; m.render();
   m.event("unsettle-A", "on_mouse_down:left"); m.pointer = { x: 280, y: 400 };
-  m.event("t3-inbox-root", "on_size_change", { width: 300, height: 800 });
-  m.event("t3-inbox-root", "on_mouse_move", { position: m.pointer, local_position: m.pointer, bounds: box }); m.render();
+  m.event("delivery-radar-root", "on_size_change", { width: 300, height: 800 });
+  m.event("delivery-radar-root", "on_mouse_move", { position: m.pointer, local_position: m.pointer, bounds: box }); m.render();
   m.pointer = { x: 900, y: 400 }; m.tick(); m.flush();
   assert.deepEqual([m.mod.sweep, m.labelled], [null, []]);
 });
@@ -2792,7 +2793,7 @@ test("60000ms timer only calls cx.notify() when Inbox is visible", () => {
 });
 
 test("layout Inbox delegates failed/turned snooze clearing to t3-tabs and only clears woke-on-view; standalone keeps all", () => {
-  // Layout mode (props().home is set): failed and turned do NOT trigger setLabelDue in t3-inbox; woke-on-view still clears.
+  // Layout mode (props().home is set): failed and turned do NOT trigger setLabelDue in delivery-radar; woke-on-view still clears.
   {
     const f = fixture(), a = f.add("A", "idle", 100), b = f.add("B", "idle", 100), c = f.add("C", "idle", 100);
     f.context.props = () => ({ home: "t3-tabs.home" });
@@ -2837,4 +2838,187 @@ test("init() guards malformed localStorage JSON for changes and scope", () => {
   mod2.init({}, f.cx);
   assert.deepEqual(plain(mod2.changed), {});
   assert.deepEqual(plain(mod2.scope), []);
+});
+
+test("checking renders without timers, command jobs, label writes or custom dialogs", () => {
+  for (const props of [{}, { customSnooze: "A" }]) {
+    const f = fixture({ checking: () => true, props: () => props, window: () => null });
+    f.add("A", "working");
+    f.label("A", "settled", "1:0");
+    f.mod.customSnooze("A:9000000", f.cx);
+    assert.ok(f.render());
+    assert.deepEqual([f.watches.length, f.jobs.length], [0, 0]);
+  }
+  const live = fixture();
+  assert.deepEqual(live.watches.map(w => w.ms), [1000, 60000]);
+  assert.equal(live.jobs.length, 1);
+});
+
+test("stock rows and commands stay independent, Settle follows platform and user bindings", () => {
+  const f = fixture(), action = "delivery-radar.settle";
+  f.state["t3-inbox.rows"] = "stock";
+  f.add("A"); f.render();
+  assert.equal(f.state["t3-inbox.rows"], "stock");
+  assert.deepEqual([...f.state["delivery-radar.rows"].order], ["A"]);
+  const bindings = require("../../keys.json").global;
+  assert.deepEqual(bindings, { "ctrl-shift-s": action, "cmd-shift-s": action });
+  for (const platform of ["windows", "linux", "macos"]) {
+    f.context.window = () => ({ platform });
+    const both = Object.entries(bindings).map(([keys, action]) => ({ keys, action }));
+    for (const order of [both, [...both].reverse()]) {
+      f.context.keys = () => [{ action: "t3-inbox.settle", keys: "cmd-x" }, ...order];
+      assert.equal(f.context.keyOf(action), platform === "macos" ? "⇧⌘S" : "Ctrl+Shift+S");
+    }
+    f.context.keys = () => [{ action, keys: "alt-z" }, { action, keys: "f4" }];
+    assert.equal(f.context.keyOf(action), platform === "macos" ? "⌥Z" : "Alt+Z");
+  }
+  assert.equal(f.context.keyLabel("ctrl-shift-s"), "⌃⇧S");
+});
+
+const iconBytes = Uint8Array.of(137, 80, 78, 71, 0, 255, 254);
+function iconFixture(platform, wsl = false) {
+  const files = new Map(), probes = [], copies = new Map(), calls = [];
+  const f = fixture({
+    Buffer, createHash: require("node:crypto").createHash,
+    window: () => platform ? { platform } : null, settings: () => ({ wsl }),
+    appHome: () => "/app", readTextFile: async file => files.get(file) ?? null,
+    fs: {
+      exists: async file => { probes.push(file); return files.has(file); },
+      readFile: async (file, encoding) => encoding === "utf8" ? Buffer.from(files.get(file)).toString("utf8") : files.get(file),
+      mkdir: async () => {}, writeFile: async (file, bytes) => copies.set(file, bytes),
+    },
+    exec: async (cmd, args, options) => {
+      calls.push({ cmd, args, ...options });
+      if (cmd === "git") return { code: 1 };
+      if (args[1].includes("base64")) return { code: 0, stdout: Buffer.from(iconBytes).toString("base64") };
+      return { code: 0, stdout: args.slice(3).map(dir => dir + "\0favicon.png\0\0").join("") };
+    },
+  });
+  const scan = async (folder, machine = null) => {
+    f.context.projectIcon({ id: "s1", folder, machine });
+    await new Promise(setImmediate);
+    return f.state["delivery-radar.spaceIcons"]?.[JSON.stringify([machine, folder])];
+  };
+  return Object.assign(f, { files, probes, copies, calls, scan });
+}
+
+for (const [platform, folder] of [["windows", "C:\\work\\repo"], ["linux", "/home/repo"], ["macos", "/Users/repo"],
+  ["linux", "/home/wsl/repo"], [null, "/home/repo"]]) {
+  test("local icon priority and exact binary copy without shell at " + folder + " on " + platform, async () => {
+    const f = iconFixture(platform), root = folder.replace(/\\/g, "/");
+    f.files.set(root + "/favicon.png", iconBytes);
+    f.files.set(root + "/web/favicon.png", Uint8Array.of(1));
+    f.files.set(root + "/index.html", '<link rel="icon" href="/other.png">');
+    f.files.set(root + "/other.png", Uint8Array.of(2));
+    const name = await f.scan(folder);
+    assert.deepEqual(f.copies.get("/app/" + name), Buffer.from(iconBytes));
+    assert.deepEqual(f.calls.map(c => c.cmd), ["git"]);
+    assert.equal(f.calls[0].cwd, folder);
+  });
+}
+
+test("linked icons normalize separators, precede Flutter and stay inside the project", async () => {
+  for (const href of ["..\\evil.png", "a/../evil.png", "C:evil.png", "D:\\evil.png", "//host/evil.png", "\\\\host\\evil.png", "/img\\logo.png"]) {
+    const f = iconFixture("windows");
+    f.files.set("C:/repo/index.html", '<link rel="icon" href="' + href + '">');
+    f.files.set("C:/repo/public/img/logo.png", iconBytes);
+    f.files.set("C:/repo/web/favicon.png", Uint8Array.of(1));
+    const name = await f.scan("C:\\repo");
+    assert.ok(!f.probes.some(p => p.includes("evil")), href);
+    assert.deepEqual(f.copies.get("/app/" + name), Buffer.from(href.includes("logo") ? iconBytes : [1]));
+  }
+});
+
+for (const machine of [null, "wsl", "ssh"]) {
+  test("Windows uses the space's shell for " + (machine ?? "WSL mode"), async () => {
+    const f = iconFixture("windows", machine == null);
+    const name = await f.scan("/home/repo", machine);
+    assert.deepEqual(f.copies.get("/app/" + name), Buffer.from(iconBytes));
+    assert.deepEqual(f.calls.map(c => [c.cmd, c.on]), [["sh", machine], ["sh", machine]]);
+    assert.ok(f.calls[1].args[1].includes("base64"));
+    assert.deepEqual(f.probes.filter(p => p.startsWith("/home")), []);
+  });
+}
+
+for (const platform of ["windows", "linux"]) for (const method of ["exists", "readFile"]) {
+  test(platform + " outside-home " + method + " rejection preserves stock state", async () => {
+    const f = iconFixture(platform), key = JSON.stringify([null, "/outside"]);
+    f.state["t3.spaceIcons"] = { [key]: "stock.png" };
+    f.context.t3ProjectLooked = new Map();
+    f.files.set("/outside/favicon.png", iconBytes);
+    f.context.fs[method] = async () => { throw Error("outside home"); };
+    let shells = 0;
+    f.context.exec = async cmd => {
+      if (cmd === "git") return { code: 1 };
+      shells++;
+      throw Error("spawn sh ENOENT");
+    };
+    assert.equal(await f.scan("/outside"), undefined);
+    f.now += 61000;
+    assert.equal(await f.scan("/outside"), undefined);
+    assert.equal(shells, platform === "windows" ? 0 : 1);
+    assert.equal(f.state["t3.spaceIcons"][key], "stock.png");
+    assert.equal(f.context.t3ProjectLooked.size, 0);
+  });
+}
+
+test("POSIX outside home can still copy using the local shell", async () => {
+  const f = iconFixture("linux"), exists = f.context.fs.exists;
+  f.context.fs.exists = async file => {
+    if (file.startsWith("/outside/")) throw Error("outside home");
+    return exists(file);
+  };
+  assert.ok(await f.scan("/outside"));
+  assert.deepEqual(f.calls.map(c => c.cmd), ["git", "sh", "sh"]);
+});
+
+test("missing base64 is isolated and reconnect restores probing", async () => {
+  const f = iconFixture("windows"), exec = f.context.exec;
+  let attempts = 0, layout = "ready";
+  f.context.machines = () => [{ name: "ssh", layout }];
+  f.context.exec = async (...args) => {
+    attempts++;
+    if (attempts === 2) return { code: 127, stderr: "base64: not found" };
+    return exec(...args);
+  };
+  assert.equal(await f.scan("/repo", "ssh"), undefined);
+  f.now += 61000;
+  assert.equal(await f.scan("/repo", "ssh"), undefined);
+  assert.equal(attempts, 2);
+  assert.ok(await f.scan("/repo", "wsl"));
+  layout = "unavailable";
+  await f.scan("/repo", "ssh");
+  layout = "ready";
+  assert.ok(await f.scan("/repo", "ssh"));
+});
+
+test("a timeout backs off without disabling remote icons", async () => {
+  const f = iconFixture("linux"), exec = f.context.exec;
+  let attempts = 0;
+  f.context.exec = async (...args) => {
+    if (++attempts === 1) throw Error("connection timed out");
+    return exec(...args);
+  };
+  assert.equal(await f.scan("/repo", "ssh"), undefined);
+  await f.scan("/repo", "ssh");
+  assert.equal(attempts, 1);
+  f.now += 61000;
+  assert.ok(await f.scan("/repo", "ssh"));
+});
+
+test("a local cache write failure never starts a shell", async () => {
+  const f = iconFixture("linux");
+  f.files.set("/home/repo/favicon.png", iconBytes);
+  f.context.fs.writeFile = async () => { throw Error("disk full"); };
+  assert.equal(await f.scan("/home/repo"), undefined);
+  assert.deepEqual(f.calls.map(c => c.cmd), ["git"]);
+});
+
+test("Windows WSL mode remembers missing sh across folders", async () => {
+  const f = iconFixture("windows", "distro");
+  let attempts = 0;
+  f.context.exec = async () => { attempts++; throw Error("spawn sh ENOENT"); };
+  assert.equal(await f.scan("/home/one"), undefined);
+  assert.equal(await f.scan("/home/two"), undefined);
+  assert.equal(attempts, 1);
 });

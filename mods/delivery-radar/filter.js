@@ -74,9 +74,9 @@ export function pickInboxSpace(view, s, shift, cx) {
 export function inboxTop(view, t, model) {
   const { sp, ps, scope } = model;
   // A space's mark, as t3-spaces draws it.
-  const avatar = (id, name, size) => projectMark("mods/t3-inbox", sp.find((s) => s.id === id) ?? { name: name ?? "" }, size, t, ps);
+  const avatar = (id, name, size) => projectMark("mods/delivery-radar", sp.find((s) => s.id === id) ?? { name: name ?? "" }, size, t, ps);
   // T3's top row: search on the left, then the space filter, new space and new tab.
-  const tool = (id, label, icon, options) => trigger(view, t, id, { icon: `mods/t3-inbox/icons/${icon}.svg`, label, ...options });
+  const tool = (id, label, icon, options) => trigger(view, t, id, { icon: `mods/delivery-radar/icons/${icon}.svg`, label, ...options });
   // The filter shows what it filters to: one avatar, two overlapping, or the plain filter icon.
   const scoped = sp.filter((s) => scope.includes(s.id)), found = inboxMatches(view, model);
   const choice = (s, i) => {
@@ -90,11 +90,11 @@ export function inboxTop(view, t, model) {
       // A space's row: the space's menu, as in Spaces; the list closes under it.
       .when(Boolean(s.id && props()?.menu), (el) => el.on_mouse_down("right", (_e, cx) => { view.scopeOpen = false; openMenu(view, "space", { id: s.id }, cx, props().menu); cx.notify(); }))
       .child(div().relative().flex_none()
-        .child(s.id ? avatar(s.id, s.name, 16) : svg("mods/t3-inbox/icons/folder.svg").size(16).text_color(t.muted))
+        .child(s.id ? avatar(s.id, s.name, 16) : svg("mods/delivery-radar/icons/folder.svg").size(16).text_color(t.muted))
         // T3's ring is outside its 12px badge; a border here is inside, so 16 and 2 further out.
         .when(on, (el) => el.child(h_flex().absolute().right(-6).bottom(-6).size(16).rounded_full().bg(t.accent)
           .border(2).border_color(t.popover).items_center().justify_center()
-          .child(svg("mods/t3-inbox/icons/check.svg").size(8).text_color("#ffffff")))))
+          .child(svg("mods/delivery-radar/icons/check.svg").size(8).text_color("#ffffff")))))
       .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(s.name));
   };
   // As T3's: from the button's left edge, out over the work column (its rounded-lg, rounded-sm, px-1).
@@ -110,7 +110,7 @@ export function inboxTop(view, t, model) {
     })
     .trigger(stop(view, t, "inbox-scope", button(t, "inbox-scope", { size: "sm", hot: view.hot === "inbox-scope", on: view.scopeOpen,
       label: scoped.length ? `Filter by space: ${scoped.map((s) => s.name).join(", ")}` : "Filter by space",
-      icon: scoped.length ? undefined : "mods/t3-inbox/icons/list-filter.svg" }).on_hover(glow(view, "inbox-scope"))
+      icon: scoped.length ? undefined : "mods/delivery-radar/icons/list-filter.svg" }).on_hover(glow(view, "inbox-scope"))
       .when(scoped.length > 0, el => el.child(scoped.length > 1
         // T3's second mark overlaps by 4 with a 2px ring of the sidebar's color.
         ? h_flex().children(scoped.slice(0, 2).map((s, i) => i === 0 ? avatar(s.id, s.name, 14)
@@ -127,7 +127,7 @@ export function inboxTop(view, t, model) {
       })
       // As T3's ComboboxSearchInput. Its text starts 20 from the icon, 4 before the names, inside the button's left edge as the panel hangs from it.
       .child(h_flex().mx(8).mt(5).h(33).pb(6).gap(4).flex_none().items_center().border_b_1().border_color(t.border)
-        .child(svg("mods/t3-inbox/icons/search.svg").size(16).flex_none().text_color(t.dim))
+        .child(svg("mods/delivery-radar/icons/search.svg").size(16).flex_none().text_color(t.dim))
         .child(Input.new(view.search).flex_1().h_full().text_size(14).text_color(t.foreground)))
       .child(div().pt(5).flex_none()
         .when(found.length > 0, (el) => el.child(scrollList(view, "inbox-scope-list", { count: found.length, row: SCOPE_ROW, at: view.scopeAt, height: Math.min(found.length, SCOPE_SHOWN) * SCOPE_ROW,
@@ -141,10 +141,10 @@ export function inboxTop(view, t, model) {
       .on_action(SEARCH_KEYS[0].action, (_e, cx) => view.inlineStep("up", cx))
       .on_action(SEARCH_KEYS[1].action, (_e, cx) => view.inlineStep("down", cx))
       .on_action(SEARCH_KEYS[2].action, (_e, cx) => view.clearInline(cx, true)))
-    .child(svg("mods/t3-inbox/icons/search.svg").size(16).flex_none().text_color(t.dim))
+    .child(svg("mods/delivery-radar/icons/search.svg").size(16).flex_none().text_color(t.dim))
     .child(Input.new(view.inlineInput).id("inbox-search-input").flex_1().min_w(0).h_full().text_size(14)
       .text_color(t.foreground).accessibility_label("Search Inbox"))
-    .when(Boolean(view.inline.query), (el) => el.child(stop(view, t, "inbox-search-clear", button(t, "inbox-search-clear", { size: "micro", icon: "mods/t3-inbox/icons/x.svg", label: "Clear search",
+    .when(Boolean(view.inline.query), (el) => el.child(stop(view, t, "inbox-search-clear", button(t, "inbox-search-clear", { size: "micro", icon: "mods/delivery-radar/icons/x.svg", label: "Clear search",
       hot: view.hot === "inbox-search-clear" }).mr(-4).on_hover(glow(view, "inbox-search-clear"))
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => view.clearInline(cx, true)), radiusOf("micro")))),
     6, { enter: () => view.inlineInput.focus() });
