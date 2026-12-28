@@ -88,7 +88,7 @@ function fixture(overrides = {}) {
     modStatus: (x) => f.state[`${x.mod}.status`]?.[x.tab] ?? null,
     localStorage: { getItem: (k) => f.data.get(k) ?? null, setItem: (k, v) => f.data.set(k, v), removeItem: (k) => f.data.delete(k) },
     keys: () => [], agents: () => f.rows, terminals: () => [...f.terms], // a new list each call, as Herdr gives (tree.js indexes each list once)
-    panes: () => [], machines: () => [{ name: "KVM", connected: true }],
+    panes: () => [], machines: () => [{ name: "KVM", layout: "ready" }],
     spaces: () => [{ id: "s1", name: "One", tabs: [] }, { id: "s2", name: "Two", tabs: [] }],
     home: () => "/home/test",
     focused: () => ({ agent: f.rows.find((a) => a.focused)?.address }),
@@ -846,7 +846,7 @@ function searchInbox(f) {
   assert.deepEqual(f.calls, [], "Search did not open Go to");
   return {
     query(text) { f.mod.inlineInput.set_value(text); f.mod.inlineInput.heard.change({}, f.cx); f.render(); },
-    key(key) { f.event("inbox-search-field", `on_action:t3_inbox_search_${key}`); f.render(); },
+    key(key) { f.event("inbox-search-field", `on_action:delivery_radar_search_${key}`); f.render(); },
     enter() { f.mod.inlineInput.heard.submit({}, f.cx); f.render(); },
   };
 }
@@ -1782,7 +1782,7 @@ test("the snooze menu lists the shared times, and keys pick one", () => {
   assert.deepEqual(offered(at(3, 10)), ["In 1 hour 11:00 am", "In 3 hours 1:00 pm", "This evening 6:00 pm", "Tomorrow 9:00 am", "Next week Mon 9:00 am"]);
   f.render(at(3, 10));
   for (let i = 0; i < 4; i++) f.event("snooze-panel-A", "on_key_down", { key: "down" });
-  f.event("snooze-panel-A", "on_action:t3_inbox_snooze_pick"); f.flush();
+  f.event("snooze-panel-A", "on_action:delivery_radar_snooze_pick"); f.flush();
   assert.deepEqual(f.labelled, [`label A snoozed=${at(4, 9)}`], "keys pick; tomorrow is the next calendar day at 9:00");
 });
 
@@ -1794,7 +1794,7 @@ test("the Custom dialog's calendar walks by the arrows, stopping at today, and E
   find(tree, "custom-date").handlers.on_open_change(true, f.cx); tree = d.render(f.cx);
   const panel = () => find(tree, "custom-calendar");
   const key = (k) => { panel().handlers.on_key_down({ key: k }, f.cx); tree = d.render(f.cx); };
-  const pickDay = () => { panel().handlers["on_action:t3_inbox_day_pick"]({}, f.cx); tree = d.render(f.cx); };
+  const pickDay = () => { panel().handlers["on_action:delivery_radar_day_pick"]({}, f.cx); tree = d.render(f.cx); };
   assert.deepEqual([d.calendarOpen, d.dayAt], [true, null], "nothing's walked yet");
   assert.equal(panel().style.track_focus[0], find(tree, "custom-date").style.track_focus[0], "the keyboard moves to the panel");
   assert.deepEqual(Array.from(f.bound, (b) => b.keystroke), ["enter", "space"], "bound deeper than the Popover's, which would only close it");
@@ -2084,7 +2084,7 @@ test("snoozing with the pointer still on the clock leaves nothing lit: the row o
   const f = fixture(); f.add("A", "idle", 300); f.add("B", "idle", 200); f.mod.napOpen = true; f.mod.listH = 600;
   f.render(); f.mod.hovered = "A"; f.render();
   find(f.tree, "snooze-A").handlers.on_hover(true, f.cx); f.mod.napMenu = "A"; f.mod.napAt = 0; f.render();
-  f.event("snooze-panel-A", "on_action:t3_inbox_snooze_pick"); f.flush();
+  f.event("snooze-panel-A", "on_action:delivery_radar_snooze_pick"); f.flush();
   f.label("A", "snoozed", String(3601000)); f.render(2000);
   assert.equal(f.mod.hot, null);
   f.event("slim-A", "on_click");
@@ -2267,7 +2267,7 @@ test("the snooze menu, opened by the pointer, lights nothing until the pointer o
   f.event("snooze-menu-A", "on_open_change", true); f.render();
   const rows = find(f.tree, "snooze-panel-A").items.filter((r) => r.key).length;
   assert.equal(lit(), -1, "by the pointer: nothing lit");
-  f.event("snooze-panel-A", "on_action:t3_inbox_snooze_pick"); f.flush();
+  f.event("snooze-panel-A", "on_action:delivery_radar_snooze_pick"); f.flush();
   assert.deepEqual([f.labelled, f.mod.napMenu], [[], "A"], "Enter on nothing does nothing");
   f.event("snooze-panel-A", "on_key_down", { key: "up" }); f.render();
   assert.equal(lit(), rows - 1, "up from nothing is the last row");
@@ -2917,6 +2917,23 @@ for (const [platform, folder] of [["windows", "C:\\work\\repo"], ["linux", "/hom
   });
 }
 
+for (const [platform, cwd, stdout, root] of [
+  ["windows", "C:\\work\\repo\\src", "C:\\work\\repo\\\n", "C:/work/repo"],
+  ["linux", "/work/repo/src", "/work/repo/\n", "/work/repo"],
+]) {
+  test(platform + " finds the icon at the normalized Git root from a nested cwd", async () => {
+    const f = iconFixture(platform);
+    f.files.set(root + "/favicon.png", iconBytes);
+    f.context.exec = async (cmd, args, options) => {
+      f.calls.push([cmd, ...args, options.cwd, options.on]);
+      return { code: 0, stdout };
+    };
+    const name = await f.scan(cwd);
+    assert.deepEqual(f.calls, [["git", "rev-parse", "--show-toplevel", cwd, null]]);
+    assert.deepEqual(f.copies.get("/app/" + name), Buffer.from(iconBytes));
+  });
+}
+
 test("linked icons normalize separators, precede Flutter and stay inside the project", async () => {
   for (const href of ["..\\evil.png", "a/../evil.png", "C:evil.png", "D:\\evil.png", "//host/evil.png", "\\\\host\\evil.png", "/img\\logo.png"]) {
     const f = iconFixture("windows");
@@ -2970,6 +2987,27 @@ test("POSIX outside home can still copy using the local shell", async () => {
   };
   assert.ok(await f.scan("/outside"));
   assert.deepEqual(f.calls.map(c => c.cmd), ["git", "sh", "sh"]);
+});
+
+test("POSIX retries through sh when local probes miss and page access is denied", async () => {
+  const f = iconFixture("linux");
+  f.context.readTextFile = async () => { throw Error("outside home"); };
+  const name = await f.scan("/outside");
+  assert.ok(f.probes.includes("/outside/favicon.png"));
+  assert.deepEqual(f.calls.map(c => c.cmd), ["git", "sh", "sh"]);
+  assert.deepEqual(f.copies.get("/app/" + name), Buffer.from(iconBytes));
+});
+
+test("shell scan keeps the Flutter icon when pages are unreadable", async () => {
+  const f = iconFixture("linux"), exec = f.context.exec;
+  f.context.readTextFile = async () => { throw Error("unreadable page"); };
+  f.context.exec = async (cmd, args, options) => {
+    if (!options.cwd) return { code: 0, stdout: "/repo\0\0web/favicon.png\0" };
+    return exec(cmd, args, options);
+  };
+  const name = await f.scan("/repo", "ssh");
+  assert.equal(f.calls[0]?.args.at(-1), "web/favicon.png");
+  assert.deepEqual(f.copies.get("/app/" + name), Buffer.from(iconBytes));
 });
 
 test("missing base64 is isolated and reconnect restores probing", async () => {

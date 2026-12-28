@@ -175,8 +175,14 @@ async function lookUpAll(on, dirs) {
 async function finishLook(on, root, hit, fallback, first, read) {
   for (const page of PAGES) {
     if (hit) break;
-    const source = await readTextFile(root + "/" + page, { on }).catch(() => undefined);
-    if (source === undefined) return undefined;
+    let source;
+    try {
+      source = await readTextFile(root + "/" + page, { on });
+    } catch (error) {
+      // Let local probes retry via sh. A known Flutter icon survives unreadable pages.
+      if (!fallback) throw error;
+      continue;
+    }
     const link = slashes(linkedIcon(source ?? "") ?? "");
     const href = link.replace(/^\//, "");
     if (!href || link.startsWith("//") || /^[a-z]:/i.test(href) || href.split("/").includes("..")) continue;
@@ -234,7 +240,7 @@ function projectIcon(s, ps, follow) {
   const seen = looked();
   if (s.machine != null) {
     const machine = machines().find(m => m.name === s.machine);
-    if (machine?.connected === false || (machine?.layout && machine.layout !== "ready")) {
+    if (machine && machine.layout !== "ready") {
       missingTools.delete(s.machine);
       seen.delete(key);
       return known;

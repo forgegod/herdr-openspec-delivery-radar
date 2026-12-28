@@ -16,7 +16,7 @@ import { namer } from "./name.js";
 // The space filter's rows, flush as T3's, and how many show before the list scrolls: the whole rows T3's 23rem holds.
 const SCOPE_ROW = 32, SCOPE_SHOWN = 9;
 export const SEARCH_KEYS = ["up", "down", "escape"].map((keystroke) => ({
-  keystroke, action: `t3_inbox_search_${keystroke}`, context: "InboxSearch > Input",
+  keystroke, action: `delivery_radar_search_${keystroke}`, context: "InboxSearch > Input",
 }));
 
 const fold = (text) => text.normalize("NFC").toLowerCase().trim().replace(/\s+/gu, " ");

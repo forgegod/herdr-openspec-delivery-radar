@@ -100,7 +100,7 @@ function calendar(view, t) {
   // One stop for the month's days, as T3's: the panel holds the keyboard and the arrows walk them, the month following.
   return v_flex().id("custom-calendar").mt(4).p(8).rounded(12).bg(t.popover).border_1().border_color(t.border).shadow_lg().text_size(14)
     .track_focus(view.dayKeys).key_context("InboxCalendar")
-    .on_action("t3_inbox_day_pick", (_e, cx) => {
+    .on_action("delivery_radar_day_pick", (_e, cx) => {
       const by = { "month-back": -1, "month-on": 1 }[onStop(view)];
       if (by) view.month = new Date(y, m + by, 1);
       else pick(view.dayAt ?? view.date);
@@ -199,7 +199,7 @@ export function customView(view) {
               view.dayAt = null;
               view.month = new Date(view.date.getFullYear(), view.date.getMonth(), 1);
               // Enter and Space are the Popover's, which would only close it: a binding of ours, deeper in, comes first (as the snooze menu's).
-              cx.bind_keys(["enter", "space"].map((keystroke) => ({ keystroke, action: "t3_inbox_day_pick", context: "InboxCalendar" })));
+              cx.bind_keys(["enter", "space"].map((keystroke) => ({ keystroke, action: "delivery_radar_day_pick", context: "InboxCalendar" })));
             }
             cx.notify();
           })
@@ -253,7 +253,7 @@ export function snoozeButton(view, t, a, { now, offer: napOffer, delay }, pick) 
       if (open) { view.napShown = false; cx.timer.after(16, (cx) => { view.napShown = true; cx.notify(); }); }
       // Enter and Space are the Popover's, which would only close it: a binding of ours, deeper in, comes first.
       // On each open, as win98's menu binds: a reload of keys.json clears the keymap.
-      if (open) cx.bind_keys(["enter", "space"].map((keystroke) => ({ keystroke, action: "t3_inbox_snooze_pick", context: "InboxSnoozeMenu" })));
+      if (open) cx.bind_keys(["enter", "space"].map((keystroke) => ({ keystroke, action: "delivery_radar_snooze_pick", context: "InboxSnoozeMenu" })));
       cx.notify();
     })
     .trigger(h_flex().id(napId).h(20).px(6).flex_none().items_center().justify_center().rounded(6)
@@ -268,7 +268,7 @@ export function snoozeButton(view, t, a, { now, offer: napOffer, delay }, pick) 
       return el.content(v_flex().id(`snooze-panel-${key}`).min_w(160).mt(4).p(4).rounded(8).bg(t.popover).border_1().border_color(t.border).shadow_lg().text_size(14)
         .opacity(view.napShown === false ? 0 : 1).transition("opacity", MOTION)
         .track_focus(view.napKeys).key_context("InboxSnoozeMenu")
-        .on_action("t3_inbox_snooze_pick", (_e, cx) => {
+        .on_action("delivery_radar_snooze_pick", (_e, cx) => {
           if (choices[view.napAt]) pick(a, choices[view.napAt], cx);
           cx.notify();
         })
