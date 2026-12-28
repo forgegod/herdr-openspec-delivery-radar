@@ -24,7 +24,7 @@ function cards(node, out = []) {
   return out;
 }
 
-const shelfHeaders = ["working-header", "snoozed-header", "settled-header"];
+const shelfHeaders = ["working-header", "idle-header", "snoozed-header", "settled-header"];
 const inboxChildren = (tree) => find(tree, "inbox-list").items;
 function shelfChildren(tree, name) {
   const children = inboxChildren(tree), start = children.findIndex((n) => find(n, `${name}-header`));
@@ -123,7 +123,7 @@ function fixture(overrides = {}) {
     const mod = new context.Mod(); mod.init({}, cx);
     return mod;
   };
-  f.add = (address, status = "idle", ms = 100) => {
+  f.add = (address, status = "done", ms = 100) => {
     const row = { address, status, seq: f.rows.length + 1, space: "s1", space_name: "One", pane: address, program: {}, focused: false };
     f.rows.push(row);
     f.terms.push({ address, status, status_ms: ms, state: "live", turn: 0, labels: {} });
@@ -220,7 +220,7 @@ test("with Lists selected, looking at a woken agent leaves it marked Woke; a new
 
 test("a failed card Settle restores the pin in its original place and keeps pins made since", async () => {
   const f = fixture(); f.add("A"); f.add("B"); f.add("C"); f.add("D"); f.pins = ["A", "B"];
-  f.context.hc = async () => ({ code: 1, stderr: "offline" });
+  f.context.hc = async args => ({ code: args[2].startsWith("settled=") ? 1 : 0, stderr: "offline" });
   f.mod.hovered = "A"; f.render(); f.pins = ["A", "B", "C"];
   f.event("settle-A", "on_click"); f.flush();
   assert.deepEqual(f.pins, ["B", "C"], "a pin made since the last draw is kept too");
@@ -233,7 +233,7 @@ test("a failed card Settle restores the pin in its original place and keeps pins
 
 test("a card Settle removes its pin immediately, and a quick Undo keeps it", async () => {
   const f = fixture(); f.add("A"); f.add("B"); f.pins = ["A", "B"];
-  const held = []; f.context.hc = () => new Promise((done) => held.push(done));
+  const held = []; f.context.hc = args => args[2].startsWith("herdr.pinned") ? Promise.resolve({ code: 0 }) : new Promise((done) => held.push(done));
   f.mod.hovered = "A"; f.render(); f.event("settle-A", "on_click"); f.flush();
   assert.deepEqual(f.pins, ["B"], "the pin goes while the write is pending");
   f.mod.undo(f.cx); f.flush();
@@ -243,7 +243,7 @@ test("a card Settle removes its pin immediately, and a quick Undo keeps it", asy
 
 test("a failed Settle after a quick Undo preserves newer pin choices", async () => {
   const f = fixture(); f.add("A"); f.add("B"); f.add("C"); f.pins = ["A", "B"];
-  const held = []; f.context.hc = () => new Promise(done => held.push(done));
+  const held = []; f.context.hc = args => args[2].startsWith("herdr.pinned") ? Promise.resolve({ code: 0 }) : new Promise(done => held.push(done));
   f.mod.hovered = "A"; f.render(); f.event("settle-A", "on_click"); f.flush();
   f.mod.undo(f.cx); f.flush();
   assert.deepEqual(f.pins, ["A", "B"]);
@@ -332,12 +332,12 @@ test("Undo runs immediately through shared notice state across Inbox and t3-tabs
 });
 
 test("an external label clear and a local Undo keep their old places", async () => {
-  const f = fixture(), a = f.add("A", "idle", 100); f.add("B", "idle", 300);
+  const f = fixture(), a = f.add("A", "done", 100); f.add("B", "done", 300);
   f.label("A", "settled", "500:0"); f.render();
   f.label("A", "settled", ""); f.render(2000);
   assert.deepEqual(f.active(), ["B", "A"], "a cleared label alone says nothing about an explicit return");
   f.render(2100); assert.equal(f.mod.changed.A.at, 0, "a repeated snapshot is no newer news");
-  const g = fixture(); g.add("A", "idle", 100).focused = true; g.add("B", "idle", 300); g.render();
+  const g = fixture(); g.add("A", "done", 100).focused = true; g.add("B", "done", 300); g.render();
   g.settle(); g.flush(); await new Promise(setImmediate);
   g.label("A", "settled", "1000:0"); g.render(1100);
   g.mod.undo(g.cx); g.flush(); await new Promise(setImmediate);
@@ -346,7 +346,7 @@ test("an external label clear and a local Undo keep their old places", async () 
 });
 
 test("Undo after the tab-bar settle key restores the old Active order", { skip: !fs.existsSync(path.join(__dirname, "../t3-tabs/main.js")) }, async () => {
-  const f = fixture(); f.add("A", "idle", 300); f.add("B", "idle", 200).focused = true; f.add("C", "idle", 100);
+  const f = fixture(); f.add("A", "done", 300); f.add("B", "done", 200).focused = true; f.add("C", "done", 100);
   const tabs = f.loadTabs(); f.render();
   assert.deepEqual(f.active(), ["A", "B", "C"]);
   await tabs.settle(f.cx); f.label("B", "settled", "1000:0"); f.render(1100);
@@ -357,7 +357,7 @@ test("Undo after the tab-bar settle key restores the old Active order", { skip: 
 
 test("the settle key reports a real return once, even when its signal and the core snapshot arrive apart", { skip: !fs.existsSync(path.join(__dirname, "../t3-tabs/main.js")) }, async () => {
   for (const signalFirst of [true, false]) {
-    const f = fixture(), g = fixture(); f.add("A", "idle", 300); f.add("B", "idle", 200).focused = true; f.add("C", "idle", 100);
+    const f = fixture(), g = fixture(); f.add("A", "done", 300); f.add("B", "done", 200).focused = true; f.add("C", "done", 100);
     g.rows = f.rows; g.terms = f.terms; g.state = f.state;
     f.label("B", "settled", "500:0"); f.render(); g.render();
     let finish;
@@ -377,7 +377,7 @@ test("the settle key reports a real return once, even when its signal and the co
 
 test("a background window can miss the whole tab-bar notice and still distinguish Undo from a real key return", { skip: !fs.existsSync(path.join(__dirname, "../t3-tabs/main.js")) }, async () => {
   for (const undo of [true, false]) {
-    const f = fixture(); f.add("A", "idle", 300); f.add("B", "idle", 200).focused = true; f.add("C", "idle", 100); f.render();
+    const f = fixture(); f.add("A", "done", 300); f.add("B", "done", 200).focused = true; f.add("C", "done", 100); f.render();
     let reply;
     f.env.hc = async (args) => {
       const [key, value] = args[2].split("="); f.label(args[1], key, value);
@@ -400,7 +400,7 @@ test("a background window can miss the whole tab-bar notice and still distinguis
 
 test("Undo in another window keeps Active order through Inbox, footer and tab-bar entry points", { skip: !fs.existsSync(path.join(__dirname, "../t3-tabs/main.js")) }, async () => {
   for (const via of ["inbox", "footer", "tabs"]) {
-    const f = fixture(), g = fixture(); f.add("A", "idle", 300); f.add("B", "idle", 200).focused = true; f.add("C", "idle", 100);
+    const f = fixture(), g = fixture(); f.add("A", "done", 300); f.add("B", "done", 200).focused = true; f.add("C", "done", 100);
     g.rows = f.rows; g.terms = f.terms; g.state = f.state;
     g.context.window = Object.assign(() => ({ platform: "macos", active: false }), g.env.window);
     const tabs = f.loadTabs(); f.render(); g.render();
@@ -430,7 +430,7 @@ test("a quick continuation keeps its Working place, showing its real state meanw
   const f = fixture(), a = f.add("A", "working", 100); f.add("B", "working", 200); f.mod.workOpen = true;
   f.render(); assert.deepEqual(f.working(), ["B", "A"]);
   a.status = "done"; f.render(1100);
-  assert.deepEqual(f.working(), ["B", "A"]);
+  assert.deepEqual(f.active(), ["A"], "Done takes precedence over grace");
   assert.ok(texts(find(f.tree, "state-A")).includes("Done"));
   a.status = "working"; f.render(1300);
   assert.deepEqual(f.working(), ["B", "A"]);
@@ -445,7 +445,7 @@ test("a finished run moves to Active once the grace is out; blocked moves at onc
   f.render(3100); assert.deepEqual(f.active(), ["A"]);
   b.status = "blocked"; f.render(3200); assert.deepEqual(f.active(), ["B", "A"]);
   f.terms.push({ address: "kid", parent: "A", state: "live", status: "error" });
-  a.status = "working"; f.render(3300); assert.deepEqual(f.active(), ["A", "B"]);
+  a.status = "working"; f.render(3300); assert.deepEqual(f.active(), ["B", "A"]);
 });
 
 test("an own terminal error is Failed; a descendant error still needs the person and gates Settle", () => {
@@ -465,7 +465,7 @@ test("an own terminal error is Failed; a descendant error still needs the person
 });
 
 test("descendant requests still need the person without adding labels, details or a status action", () => {
-  const f = fixture(); f.add("A", "idle");
+  const f = fixture(); f.add("A", "done");
   f.label("A", "snoozed", "3600000");
   f.terms.push(
     { address: "shell", parent: "A", state: "live" },
@@ -529,11 +529,11 @@ test("looking, seq and data order don't reshuffle; equal times go by address", (
 test("unpinning previews the same recent order the cards use, including equal times", () => {
   for (const [id, time, gap, order] of [
     ["B", 200, "C", ["A", "B", "C"]],
-    ["Z", 100, "end-active", ["A", "C", "Z"]],
+    ["Z", 100, "end-done", ["A", "C", "Z"]],
     ["P", 300, "A", ["P", "A", "C"]],
   ]) {
-    const f = fixture(); f.add(id, "idle", time); f.add("C", "idle", 200); f.add("A", "idle", 200); f.pins = [id];
-    f.render(); f.mod.drag = { from: id, moved: true, y: 100, grab: 10, height: 60, target: { section: "active" } }; f.render();
+    const f = fixture(); f.add(id, "done", time); f.add("C", "done", 200); f.add("A", "done", 200); f.pins = [id];
+    f.render(); f.mod.drag = { from: id, moved: true, y: 100, grab: 10, height: 60, target: { section: "done" } }; f.render();
     assert.ok(find(f.tree, `gap-${gap}`).style.h[0] > 0, id);
     f.event("delivery-radar-root", "on_mouse_up:left"); f.render();
     assert.deepEqual(f.active(), order, id);
@@ -541,7 +541,7 @@ test("unpinning previews the same recent order the cards use, including equal ti
 });
 
 test("a short absence and a restart keep each agent's place", () => {
-  const f = fixture(), a = f.add("A", "working"), b = f.add("B"), c = f.add("C", "idle", 1500);
+  const f = fixture(), a = f.add("A", "working"), b = f.add("B"), c = f.add("C", "done", 1500);
   f.render(1600); a.status = "done"; f.render(2000); f.render(4100);
   assert.deepEqual(f.order, ["A", "C", "B"]);
   f.rows = [b, c]; b.status = "working"; f.render(4200);
@@ -575,7 +575,7 @@ test("what ended or began while the list wasn't drawn goes by when it did", () =
 });
 
 test("a tab's time that isn't about the change goes unused: a sub-agent with no pane starting or stopping", () => {
-  const f = fixture(), a = f.add("A"), at = { ta: 500 }; f.mod.workOpen = true;
+  const f = fixture(), a = f.add("A", "idle"), at = { ta: 500 }; f.mod.workOpen = true;
   a.tab = "ta"; inTabs(f, at); f.render();
   const kid = { address: "kid", parent: "A", state: "live", status: "working" }; f.terms.push(kid);
   f.render(9000); assert.equal(f.mod.changed.A.at, 9000, "A's own last change is older than its sub-agent's start");
@@ -596,7 +596,7 @@ test("a turn that ended unseen is news; unsettling doesn't land on Working", () 
 const lists = fs.existsSync(path.join(__dirname, "../t3-agents/main.js"));
 // A hidden list isn't drawn, so whichever draws sets it.
 test("the sidebar list in view sets agent.next order", { skip: !lists && "t3-agents isn't here" }, () => {
-  const f = fixture(); f.add("A", "working"); f.add("B", "idle", 200); f.render();
+  const f = fixture(); f.add("A", "working"); f.add("B", "done", 200); f.render();
   const order = [...f.order], renderAgents = f.loadAgents();
   f.mode = "lists"; renderAgents(); assert.notDeepEqual(f.order, order);
   f.mode = "inbox"; f.render(1500); assert.deepEqual(f.order, order);
@@ -639,7 +639,7 @@ test("a drag changing the settled page publishes its drawn rows only once, then 
   const f = fixture(); f.add("A"); f.add("B");
   f.label("A", "settled", "100:0"); f.label("B", "settled", "200:0");
   f.mod.open = true; f.mod.limit = 1; f.render();
-  f.mod.drag = { from: "B", moved: true, target: { section: "active" }, height: 36 };
+  f.mod.drag = { from: "B", moved: true, target: { section: "done" }, height: 36 };
   f.writes.length = 0; f.render();
   assert.equal(f.writes.filter(k => k === "delivery-radar.rows").length, 1);
   f.writes.length = 0; f.render();
@@ -730,11 +730,11 @@ test("a run out of its grace lands on top of what needs nothing, under one waiti
 });
 
 test("a card waiting on the person leads the cards, however long it has waited; the rest go by when they came back", () => {
-  const f = fixture(); f.add("Stuck", "blocked", 100); f.add("Seen", "idle", 900); f.add("Finished", "done", 500);
+  const f = fixture(); f.add("Stuck", "blocked", 100); f.add("Seen", "done", 900); f.add("Finished", "done", 500);
   f.render(1000); assert.deepEqual(f.active(), ["Stuck", "Seen", "Finished"]);
   // Unpinned, the drop's gap shows where it will land: under the one waiting.
-  const g = fixture(); g.add("Stuck", "blocked", 100); g.add("Seen", "idle", 200); g.add("P", "idle", 900); g.pins = ["P"];
-  g.render(1000); g.mod.drag = { from: "P", moved: true, y: 100, grab: 10, height: 60, target: { section: "active" } }; g.render(1000);
+  const g = fixture(); g.add("Stuck", "blocked", 100); g.add("Seen", "done", 200); g.add("P", "done", 900); g.pins = ["P"];
+  g.render(1000); g.mod.drag = { from: "P", moved: true, y: 100, grab: 10, height: 60, target: { section: "done" } }; g.render(1000);
   assert.ok(find(g.tree, "gap-Seen").style.h[0] > 0);
   g.event("delivery-radar-root", "on_mouse_up:left"); g.render(1000);
   assert.deepEqual(g.active(), ["Stuck", "P", "Seen"]);
@@ -749,7 +749,7 @@ test("pinned agents skip the grace: unpinned right after stopping, it's in Activ
 
 test("Settle in view moves down the cards, then from the top", () => {
   const go = (focus) => {
-    const f = fixture(); f.add("A", "idle", 300); f.add("B", "idle", 200); f.add("P", "idle", 100); f.pins = ["P"];
+    const f = fixture(); f.add("A", "done", 300); f.add("B", "done", 200); f.add("P", "done", 100); f.pins = ["P"];
     f.rows.find((a) => a.address === focus).focused = true; f.render(); assert.deepEqual(f.order, ["P", "A", "B"]);
     f.settle(); return f.calls.at(-1)[1].terminal;
   };
@@ -776,7 +776,7 @@ test("only a list with nothing in it says so, as T3's", () => {
   const f = fixture(); f.render();
   assert.equal(said(f).length, 1, "no agents at all");
   assert.match(said(f)[0], /^Nothing here yet/);
-  const a = f.add("A", "idle", 100); f.pins = ["A"]; f.render();
+  const a = f.add("A", "done", 100); f.pins = ["A"]; f.render();
   assert.deepEqual(said(f), [], "a pinned card and an empty Active: blank");
   f.pins = []; a.space = "s1"; f.terms[0].labels.settled = "1100:0"; f.render(1100);
   assert.deepEqual(said(f), [], "all settled: blank");
@@ -973,7 +973,7 @@ test("the top tools and scope trigger use shared chrome button sizes and on stat
 });
 
 test("the space filter's menu measures as T3's, its search text inside the button's left edge", () => {
-  const f = fixture(); f.add("A", "idle", 100); f.mod.scopeOpen = true; f.render();
+  const f = fixture(); f.add("A", "done", 100); f.mod.scopeOpen = true; f.render();
   const num = (n, k) => n.style[k]?.[0];
   const menu = find(f.tree, "inbox-scope-menu"), panel = find(f.tree, "inbox-scope-panel"), field = panel.items[0];
   assert.equal(num(menu, "anchor"), "top_left", "hangs from the button's left edge");
@@ -992,7 +992,7 @@ test("the space filter's menu measures as T3's, its search text inside the butto
 
 // shared/check-focus.cjs has focus.js's own rules; these are what the inbox wires to them.
 test("in keyboard mode each control is a stop, and a row shows with the keyboard on it what it shows hovered", () => {
-  const f = fixture(); f.add("A", "idle", 100);
+  const f = fixture(); f.add("A", "done", 100);
   const on = (id) => { f.mod.fs.keyboard = true; f.mod.fs.handles.set(id, { focus() {}, is_focused: () => true }); };
   f.render();
   assert.equal(find(f.tree, "card-A").style.tab_index, undefined, "no stop until the mode's on: a press would take the terminal's keyboard");
@@ -1017,7 +1017,7 @@ test("in keyboard mode each control is a stop, and a row shows with the keyboard
 });
 
 test("pane.go hands the inbox the keyboard, and it starts at Search", async () => {
-  const f = fixture(); f.add("A", "idle", 100);
+  const f = fixture(); f.add("A", "done", 100);
   f.render();
   const sent = ["focus"];
   f.context.nextCommand = async () => { if (sent.length) return sent.shift(); throw new Error("done"); };
@@ -1027,7 +1027,7 @@ test("pane.go hands the inbox the keyboard, and it starts at Search", async () =
 });
 
 test("snooze menu, Custom's units: Home, End and typing move the same highlight", () => {
-  const f = fixture(); f.add("A", "idle", 100);
+  const f = fixture(); f.add("A", "done", 100);
   f.render(); f.mod.hovered = "A"; f.render();
   f.event("snooze-menu-A", "on_open_change", true); f.render();
   find(f.tree, "snooze-menu-A").handlers.on_open_change?.(true, f.cx); f.render();
@@ -1043,7 +1043,7 @@ test("snooze menu, Custom's units: Home, End and typing move the same highlight"
 test("a plain click on a settled row's undo or on Settle leaves no sweep behind to swallow the next click", () => {
   let f;
   for (const [id, made] of [["unsettle-A", (f) => { f.add("A"); f.terms[0].labels.settled = "500:0"; f.mod.open = true; }],
-    ["settle-A", (f) => { const a = f.add("A", "idle", 100); f.add("B", "idle", 50); f.add("C", "idle", 30); a.focused = true; }]]) {
+    ["settle-A", (f) => { const a = f.add("A", "done", 100); f.add("B", "done", 50); f.add("C", "done", 30); a.focused = true; }]]) {
     f = fixture(); made(f);
     f.render(); f.mod.hovered = "A"; f.render();
     f.event(id, "on_mouse_down:left");
@@ -1058,7 +1058,7 @@ test("a plain click on a settled row's undo or on Settle leaves no sweep behind 
 
 test("a title is bright when it's in view, needs you or is done; hover brightens without changing its weight", () => {
   const f = fixture(); f.env.theme = () => ({ foreground: "bright", muted: "quiet" });
-  f.add("Seen", "idle"); f.add("Finished", "done"); f.add("Stuck", "blocked"); f.add("Open", "idle").focused = true;
+  f.pins = ["Seen"]; f.add("Seen", "idle"); f.add("Finished", "done"); f.add("Stuck", "blocked"); f.add("Open", "done").focused = true;
   f.render();
   const look = (name) => { const { style } = holding(f.tree, name); return [style.text_color[0], Boolean(style.font_medium)]; };
   assert.deepEqual(look("Seen"), ["quiet", false]);
@@ -1198,7 +1198,7 @@ const flyOf = (f, address) => {
 const at = (n) => ({ id: n.key, top: n.style.top?.[0], opacity: n.style.opacity?.[0] });
 
 test("settling slides the card down into Settled and the rows under it up, then lets them go", () => {
-  const f = fixture(); f.add("A", "idle", 300); f.add("B", "idle", 200); f.add("C", "idle", 100);
+  const f = fixture(); f.add("A", "done", 300); f.add("B", "done", 200); f.add("C", "done", 100);
   f.mod.open = true; f.mod.listH = 600; f.render();
   assert.deepEqual(at(flyOf(f, "B")), { id: "fly-B-0", top: 0, opacity: 1 }, "nothing moves on the first draw");
   f.terms[0].labels.settled = "1100:0"; f.render(1100);
@@ -1214,8 +1214,8 @@ test("settling slides the card down into Settled and the rows under it up, then 
 });
 
 test("a new row fades in from 40px up at the top, or in place under a row that stays", () => {
-  const f = fixture(); f.add("A", "idle", 200); f.mod.listH = 600; f.render();
-  f.add("B", "idle", 300); f.add("Z", "idle", 50); f.render(1100);
+  const f = fixture(); f.add("A", "done", 200); f.mod.listH = 600; f.render();
+  f.add("B", "done", 300); f.add("Z", "done", 50); f.render(1100);
   assert.deepEqual(at(flyOf(f, "B")), { id: "fly-B-1", top: -40, opacity: 0 }, "at the top: from 40px up, clear");
   assert.deepEqual(at(flyOf(f, "Z")), { id: "fly-Z-1", top: -83, opacity: 0 }, "under A, which moved a card down: riding with it");
   f.render(1116);
@@ -1223,13 +1223,13 @@ test("a new row fades in from 40px up at the top, or in place under a row that s
 });
 
 test("a row that leaves fades out where it was, then goes", () => {
-  const f = fixture(); f.add("A", "idle", 300); f.add("B", "idle", 200); f.mod.listH = 600; f.render();
+  const f = fixture(); f.add("A", "done", 300); f.add("B", "done", 200); f.mod.listH = 600; f.render();
   f.rows.splice(0, 1); f.terms.splice(0, 1); f.render(1100);
   const ghost = () => { const walk = (n) => !n || typeof n !== "object" ? null : n.key?.startsWith("leaving-A-") ? n : n.items.map(walk).find(Boolean) ?? null; return walk(f.tree); };
-  assert.deepEqual([ghost().style.opacity[0], ghost().style.top[0]], [1, 8], "drawn as it was, where it was");
+  assert.deepEqual([ghost().style.opacity[0], ghost().style.top[0]], [1, 32], "drawn as it was, where it was");
   assert.equal(at(flyOf(f, "B")).top, 83, "B slides up from under it");
   f.render(1116);
-  assert.deepEqual([ghost().style.opacity[0], ghost().style.top[0]], [0, 48], "fading, 40px down: nothing above it stays");
+  assert.deepEqual([ghost().style.opacity[0], ghost().style.top[0]], [0, 72], "fading, 40px down: nothing above it stays");
   f.render(1300);
   assert.equal(ghost(), null);
 });
@@ -1246,7 +1246,7 @@ test("a settled row's time fades out as its undo fades in, and back", () => {
 });
 
 test("a dropped row slides from where it was let go, and nothing moves while dragging", () => {
-  const f = fixture(); f.add("A", "idle", 300); f.add("B", "idle", 200); f.mod.open = true; f.mod.listH = 600; f.render();
+  const f = fixture(); f.add("A", "done", 300); f.add("B", "done", 200); f.mod.open = true; f.mod.listH = 600; f.render();
   f.mod.drag = { from: "B", moved: true, y: 400, grab: 10, height: 82, target: { section: "settled" } };
   f.render(1050);
   assert.equal(flyOf(f, "B").key, "fly-B-0", "dragging: the lanes' gaps move, the rows don't fly");
@@ -1258,7 +1258,7 @@ test("a dropped row slides from where it was let go, and nothing moves while dra
 
 // Herdr scales what a mod sets and reports what it measures as drawn, so at a zoom a drag has to go by one or the other.
 test("at a zoom, the lifted row stays under the pointer and the gap is the card's height", () => {
-  const f = fixture(); f.add("A", "idle", 300); f.add("B", "idle", 200); f.add("C", "idle", 100); f.mod.listH = 600;
+  const f = fixture(); f.add("A", "done", 300); f.add("B", "done", 200); f.add("C", "done", 100); f.mod.listH = 600;
   f.context.settings = () => ({ zoom: 2 }); f.render();
   const leave = () => find(f.tree, "delivery-radar-root").handlers.on_hover(false, f.cx);
   const down = { position: { x: 40, y: 400 }, local_position: { x: 40, y: 60 }, bounds: { x: 0, y: 340, width: 500, height: 164 } };
@@ -1284,7 +1284,7 @@ test("at a zoom, the lifted row stays under the pointer and the gap is the card'
 });
 
 test("the settle key takes the row the pointer's on along: no hover left on its settled row, far from the pointer", () => {
-  const f = fixture(), a = f.add("A", "idle", 300); f.add("B", "idle", 200); f.mod.open = true; a.focused = true; f.render();
+  const f = fixture(), a = f.add("A", "done", 300); f.add("B", "done", 200); f.mod.open = true; a.focused = true; f.render();
   f.event("card-A", "on_hover", true); f.render(f.now + 150); f.render(f.now + 34);
   assert.ok(find(f.tree, "details-card-A"));
   f.settle(); f.render();
@@ -1300,7 +1300,7 @@ test("the settle key takes the row the pointer's on along: no hover left on its 
 
 
 test("settling shows T3's undo notice over the first shelf for 5s; Undo puts them back where they were", () => {
-  const f = fixture(), a = f.add("A", "idle", 300); f.add("B", "idle", 200); a.focused = true; f.mod.listH = 600;
+  const f = fixture(), a = f.add("A", "done", 300); f.add("B", "done", 200); a.focused = true; f.mod.listH = 600;
   f.render(); f.settle(); f.render(1000);
   const note = () => { const walk = (n) => !n || typeof n !== "object" ? null : n.key?.startsWith("undo-notice-") && n.key !== "undo-notice-undo" ? n : n.items.map(walk).find(Boolean) ?? null; return walk(f.tree); };
   assert.deepEqual([texts(note())[0], note().style.opacity[0]], ["Settled 1 agent,", 0], "a frame clear, then it fades in");
@@ -1327,7 +1327,7 @@ test("settling shows T3's undo notice over the first shelf for 5s; Undo puts the
 });
 
 test("with the layout's footer there, the notice goes to it, as T3's footer row hosts it; its Undo comes back as a command", async () => {
-  const f = fixture(), a = f.add("A", "idle", 300); f.add("B", "idle", 200); a.focused = true;
+  const f = fixture(), a = f.add("A", "done", 300); f.add("B", "done", 200); a.focused = true;
   f.context.layout = () => ({ children: [{ id: "sidebar-lists", active: "inbox" }, { id: "sidebar-footer", content: { mod: "t3-chrome", props: { footer: true } } }] });
   f.render(); f.settle(); f.render(1000);
   assert.equal(find(f.tree, "undo-notice-1"), null, "nothing over the list");
@@ -1340,20 +1340,20 @@ test("with the layout's footer there, the notice goes to it, as T3's footer row 
 });
 
 test("folding Working slides its header down with the list, as T3's markers move, so nothing passes over it", () => {
-  const f = fixture(), a = f.add("A", "working", 300); f.add("B", "working", 200); f.add("C", "idle", 100); a.focused = true;
+  const f = fixture(), a = f.add("A", "working", 300); f.add("B", "working", 200); f.add("C", "done", 100); a.focused = true;
   f.terms[2].labels.settled = "500:0"; f.mod.workOpen = true; f.mod.open = true; f.mod.listH = 600; f.render();
   f.mod.workOpen = false; f.render(1100);
-  assert.deepEqual(at(flyOf(f, "m:working")), { id: "fly-m:working-1", top: -83, opacity: 1 }, "the header starts where it was, a card higher");
+  assert.deepEqual(at(flyOf(f, "m:working")), { id: "fly-m:working-1", top: -37, opacity: 1 }, "the header starts where it was, a compact row higher");
   assert.equal(flyOf(f, "m:settled").key, "fly-m:settled-0", "Settled sits at the bottom: it doesn't move");
   assert.ok(find(f.tree, "working-header"), "the header's own element is inside its wrapper");
   f.render(1116);
   assert.equal(at(flyOf(f, "m:working")).top, 0);
   f.mod.workOpen = true; f.render(1300);
-  assert.equal(at(flyOf(f, "m:working")).top, 83, "unfolding, it goes back up from where it was");
+  assert.equal(at(flyOf(f, "m:working")).top, 37, "unfolding, it goes back up from where it was");
 });
 
 test("an agent brought into view that the space filter hides widens it, as T3's route reveal; a filter you pick stays", () => {
-  const f = fixture(), a = f.add("A", "idle", 300), b = f.add("B", "idle", 200); b.space = "s2"; b.space_name = "Two";
+  const f = fixture(), a = f.add("A", "done", 300), b = f.add("B", "done", 200); b.space = "s2"; b.space_name = "Two";
   a.focused = true; f.mod.scope = ["s1"]; f.render();
   assert.deepEqual(f.active(), ["A"]);
   a.focused = false; b.focused = true; f.render(1100);
@@ -1367,12 +1367,12 @@ test("an agent brought into view that the space filter hides widens it, as T3's 
   assert.deepEqual([[...f.mod.scope], f.data.get("scope")], [["s1"], "[\"s1\"]"], "Lists leave the filter alone");
   f.mode = "inbox";
   // A fresh inbox (a reload) leaves the filter as it was, as T3's mount doesn't widen.
-  const g = fixture(), c = g.add("C", "idle"); c.space = "s2"; c.focused = true; g.mod.scope = ["s1"]; g.render();
+  const g = fixture(), c = g.add("C", "done"); c.space = "s2"; c.focused = true; g.mod.scope = ["s1"]; g.render();
   assert.deepEqual([...g.mod.scope], ["s1"]);
 });
 
 test("a sub-agent in view with no row of its own lights its parent's card, as T3's", () => {
-  const f = fixture(); f.add("A", "idle", 300); f.add("B", "idle", 200);
+  const f = fixture(); f.add("A", "done", 300); f.add("B", "done", 200);
   f.terms.push({ address: "c1", parent: "A", state: "live", status: "idle", labels: {} });
   f.context.focused = () => ({ terminal: "c1" }); f.render();
   assert.ok("bg" in find(f.tree, "card-A").style, "A is the row in view");
@@ -1475,7 +1475,7 @@ for (const before of ["no draw", "stale draw", "busy", "settled"]) {
 }
 
 test("a mod pane in view, a review in a tab of its own, lights no card: Herdr's agent then falls back to the first", () => {
-  const f = fixture(); f.add("A", "idle", 300); f.add("B", "idle", 200);
+  const f = fixture(); f.add("A", "done", 300); f.add("B", "done", 200);
   f.context.focused = () => ({ pane: "pm", tab: "own", terminal: null, agent: "A" }); f.render();
   assert.ok(!("bg" in find(f.tree, "card-A").style) && !("bg" in find(f.tree, "card-B").style));
   // An agent block has no pane: its agent is the one shown, and lit.
@@ -1484,7 +1484,7 @@ test("a mod pane in view, a review in a tab of its own, lights no card: Herdr's 
 });
 
 test("a mod pane in view beside an agent, a review split off it, lights that agent's card, and the keys go on from it", () => {
-  const f = fixture(), a = f.add("A", "idle", 300), b = f.add("B", "idle", 200), c = f.add("C", "idle", 100);
+  const f = fixture(), a = f.add("A", "done", 300), b = f.add("B", "done", 200), c = f.add("C", "done", 100);
   a.tab = "ta"; b.tab = "tb"; c.tab = "tb";
   f.context.focused = () => ({ pane: "pm", tab: "tb", terminal: null, agent: "A" }); f.render();
   assert.ok("bg" in find(f.tree, "card-B").style, "Herdr's fallback is another tab's agent: the tab's first");
@@ -1498,7 +1498,7 @@ const REVIEW = "card-pane:pm";
 const { plain } = kit;
 
 test("a review in a tab with no agent is a card, at the top of Active when it opens", () => {
-  const f = fixture(); f.add("A", "idle", 300); f.review(); f.render();
+  const f = fixture(); f.add("A", "done", 300); f.review(); f.render();
   assert.deepEqual(f.active(), ["pane:pm", "A"], "opened now, not news from before we were watching");
   const words = texts(find(f.tree, REVIEW));
   assert.ok(words.includes("One") && words.includes("pm vs main"), "which project, and which diff");
@@ -1508,13 +1508,13 @@ test("a review in a tab with no agent is a card, at the top of Active when it op
 });
 
 test("only a mod pane that asks, in a tab with no agent, gets a card", () => {
-  const f = fixture(); f.add("A", "idle", 300).tab = "tr"; f.review(); f.render();
+  const f = fixture(); f.add("A", "done", 300).tab = "tr"; f.review(); f.render();
   assert.equal(find(f.tree, REVIEW), null, "beside an agent, the agent's card leads to it");
-  const g = fixture(); g.add("A", "idle", 300); g.review(); delete g.state["review.program"]; g.render();
+  const g = fixture(); g.add("A", "done", 300); g.review(); delete g.state["review.program"]; g.render();
   assert.equal(find(g.tree, REVIEW), null, "a mod that publishes nothing, or no review mod at all");
   g.state["review.program"] = { icon: "x" }; g.render();
   assert.equal(find(g.tree, REVIEW), null, "an icon isn't asking: it's for tabs and pane headers");
-  const h = fixture(); h.add("A", "idle", 300); h.state["review.titles"] = { gone: "old" }; h.state["review.program"] = { icon: "x", inbox: true }; h.render();
+  const h = fixture(); h.add("A", "done", 300); h.state["review.titles"] = { gone: "old" }; h.state["review.program"] = { icon: "x", inbox: true }; h.render();
   assert.deepEqual(cards(h.tree), ["A"], "what's left in shared of a closed tab draws nothing");
   const two = fixture(); two.review("pm", "tr"); two.state["other.program"] = { icon: "x", inbox: true };
   const now = two.context.panes();
@@ -1565,15 +1565,15 @@ test("any mod that asks gets a card, by the same rules", () => {
 });
 
 test("a review's card goes where its run says: Working while it analyzes, back on top of Active when it ends", () => {
-  const f = fixture(); f.mod.workOpen = true; f.add("A", "idle", 300); f.review(); f.render(1000);
-  f.add("B", "idle", 1050); f.render(1100);
+  const f = fixture(); f.mod.workOpen = true; f.add("A", "done", 300); f.review(); f.render(1000);
+  f.add("B", "done", 1050); f.render(1100);
   assert.deepEqual(f.active().slice(0, 1), ["B"], "newer news goes above it");
   f.state["review.status"] = { tr: "working" }; f.render(2000);
   assert.ok(f.working().includes("pane:pm"), "busy, on the shelf");
   assert.ok(!f.active().includes("pane:pm"));
   assert.ok(texts(find(f.tree, REVIEW)).includes("Working"));
   f.state["review.status"] = { tr: "done" }; f.render(3000);
-  assert.ok(f.working().includes("pane:pm"), "the grace, as an agent's");
+  assert.ok(f.active().includes("pane:pm"), "Done takes precedence over grace");
   f.render(5100);
   assert.deepEqual(f.active()[0], "pane:pm", "it came back to the person");
   assert.ok(texts(find(f.tree, REVIEW)).includes("Done"));
@@ -1591,7 +1591,7 @@ test("clicking a review's card focuses its pane, across spaces", () => {
 });
 
 test("settling a review closes it: no Settled, nothing to undo, and it says so", () => {
-  const f = fixture(); f.add("A", "idle", 300); f.review(); f.render();
+  const f = fixture(); f.add("A", "done", 300); f.review(); f.render();
   f.event(REVIEW, "on_hover", true); f.render();
   assert.ok(find(f.tree, "tip-settle-pane:pm") || find(f.tree, "settle-pane:pm"));
   assert.equal(find(f.tree, "settle-pane:pm").handlers["on_mouse_down:left"], undefined, "no sweep starts from it");
@@ -1604,7 +1604,7 @@ test("settling a review closes it: no Settled, nothing to undo, and it says so",
 });
 
 test("the settle key on the review in view moves on to the next card, then closes it", () => {
-  const f = fixture(); f.add("A", "idle", 300); f.review();
+  const f = fixture(); f.add("A", "done", 300); f.review();
   f.context.focused = () => ({ pane: "pm", tab: "tr", terminal: null, agent: "A" }); f.render();
   assert.ok("bg" in find(f.tree, REVIEW).style, "lit, and no agent's card is");
   assert.ok(!("bg" in find(f.tree, "card-A").style));
@@ -1620,12 +1620,12 @@ const atHome = (f, where = "home") => {
 };
 
 test("with a Home, Settle and Snooze on the agent in view land there, not on the next card", () => {
-  const f = fixture(), a = f.add("A", "idle", 300); f.add("B", "idle", 200);
+  const f = fixture(), a = f.add("A", "done", 300); f.add("B", "done", 200);
   f.state["t3-tabs.home"] = "home"; f.context.props = () => ({ home: "t3-tabs.home" });
   a.focused = true; f.render(); f.calls.length = 0;
   f.settle();
   assert.deepEqual(plain(f.calls), [["t3-tabs.home"]]);
-  const s = fixture(), b = s.add("A", "idle", 300); s.add("B", "idle", 200);
+  const s = fixture(), b = s.add("A", "done", 300); s.add("B", "done", 200);
   s.state["t3-tabs.home"] = "home"; s.context.props = () => ({ home: "t3-tabs.home" });
   b.focused = true; s.render(); s.calls.length = 0;
   s.mod.customSnooze(`A:${Date.now() + 3600000}`, s.cx);
@@ -1634,13 +1634,13 @@ test("with a Home, Settle and Snooze on the agent in view land there, not on the
 
 test("with a Home and Next card chosen, putting away the agent in view opens the next card, and Home once none is left", () => {
   for (const put of ["settle", "snooze"]) {
-    const f = fixture(), a = f.add("A", "idle", 300); f.add("B", "idle", 200);
+    const f = fixture(), a = f.add("A", "done", 300); f.add("B", "done", 200);
     f.state["t3-tabs.home"] = "home"; f.context.props = () => ({ home: "t3-tabs.home" }); f.options.after_away = "next";
     a.focused = true; f.render(); f.calls.length = 0;
     if (put === "settle") f.settle(); else f.mod.customSnooze(`A:${Date.now() + 3600000}`, f.cx);
     assert.deepEqual(plain(f.calls), [["agent.focus", { terminal: "B" }]], put);
   }
-  const s = fixture(), b = s.add("A", "idle", 300);
+  const s = fixture(), b = s.add("A", "done", 300);
   s.state["t3-tabs.home"] = "home"; s.context.props = () => ({ home: "t3-tabs.home" }); s.options.after_away = "next";
   b.focused = true; s.render(); s.calls.length = 0;
   s.settle();
@@ -1648,7 +1648,7 @@ test("with a Home and Next card chosen, putting away the agent in view opens the
 });
 
 test("with a Home, settling Review uses the tab bar's return path", () => {
-  const f = fixture(); f.add("A", "idle", 300); f.review(); f.context.props = () => ({ home: "t3-tabs.home" });
+  const f = fixture(); f.add("A", "done", 300); f.review(); f.context.props = () => ({ home: "t3-tabs.home" });
   f.context.focused = () => ({ pane: "pm", tab: "tr", terminal: null, agent: "A" }); f.render(); f.calls.length = 0;
   f.settle();
   assert.deepEqual(plain(f.calls), [["t3-tabs.close-pane:pm", null]]);
@@ -1656,7 +1656,7 @@ test("with a Home, settling Review uses the tab bar's return path", () => {
 
 test("with a Home, Undo brings the agent back while the person is still there, and moves nothing once they've gone", () => {
   for (const [where, back] of [["home", true], ["s1", false]]) for (const put of ["settle", "snooze"]) {
-    const f = fixture(), a = f.add("A", "idle", 300); f.add("B", "idle", 200);
+    const f = fixture(), a = f.add("A", "done", 300); f.add("B", "done", 200);
     f.state["t3-tabs.home"] = "home"; f.context.props = () => ({ home: "t3-tabs.home" });
     a.focused = true; f.render();
     if (put === "settle") f.settle();
@@ -1668,7 +1668,7 @@ test("with a Home, Undo brings the agent back while the person is still there, a
 });
 
 test("with a Home, an agent put away in the background moves nothing, nor does the key with none in view", () => {
-  const f = fixture(); f.add("A", "idle", 300); f.add("B", "idle", 200);
+  const f = fixture(); f.add("A", "done", 300); f.add("B", "done", 200);
   atHome(f); f.render(); f.calls.length = 0;
   f.settle();
   assert.deepEqual(plain(f.calls), [], "the key at Home takes no agent with it");
@@ -1677,13 +1677,13 @@ test("with a Home, an agent put away in the background moves nothing, nor does t
 });
 
 test("from Home the next key opens the top card: nothing is in view", () => {
-  const f = fixture(); f.add("A", "idle", 300); f.add("B", "idle", 200);
+  const f = fixture(); f.add("A", "done", 300); f.add("B", "done", 200);
   atHome(f); f.render();
   assert.deepEqual(plain(f.state["delivery-radar.rows"]), { order: ["A", "B"], view: null, cards: 2 });
 });
 
 test("the agents list lights no one on a mod pane with no agent in its tab, and lights the one beside it", { skip: !lists && "t3-agents isn't here" }, () => {
-  const f = fixture(), a = f.add("A", "idle", 300);
+  const f = fixture(), a = f.add("A", "done", 300);
   a.tab = "ta"; f.mode = "lists"; f.env.layout = () => ({ id: "sidebar-lists", active: "lists" });
   f.env.focused = () => ({ tab: "th", pane: "ph", terminal: null, agent: "A" });
   assert.equal(find(f.loadAgents()(), "ag-A"), null, "folded away, and Home isn't where it is");
@@ -1704,7 +1704,7 @@ test("a review analyzing or failed offers no Settle, by key or on hover, as a bu
 });
 
 test("a review's card can't be lifted, nor swept along with agents", () => {
-  const f = fixture(); f.add("A", "idle", 300); f.review(); f.render();
+  const f = fixture(); f.add("A", "done", 300); f.review(); f.render();
   f.event(REVIEW, "on_mouse_down:left");
   assert.equal(f.mod.drag ?? null, null);
   f.event("card-A", "on_hover", true); f.render();
@@ -1714,7 +1714,7 @@ test("a review's card can't be lifted, nor swept along with agents", () => {
 });
 
 test("the keys walk a review's card in the order drawn; Herdr's agent.next knows agents only", () => {
-  const f = fixture(); f.add("A", "idle", 300); f.add("W", "working", 200); f.add("C", "idle", 100); f.review();
+  const f = fixture(); f.add("A", "done", 300); f.add("W", "working", 200); f.add("C", "done", 100); f.review();
   f.mod.workOpen = true; f.terms[2].labels.settled = "500:0"; f.mod.open = true;
   f.context.focused = () => ({ pane: "pm", tab: "tr", terminal: null, agent: "A" }); f.render();
   const rows = f.state["delivery-radar.rows"];
@@ -1724,7 +1724,7 @@ test("the keys walk a review's card in the order drawn; Herdr's agent.next knows
 });
 
 test("the space filter hides a review's card, and one brought into view from elsewhere widens it", () => {
-  const f = fixture(); f.add("A", "idle", 300); f.review("pm", "tr", "s2");
+  const f = fixture(); f.add("A", "done", 300); f.review("pm", "tr", "s2");
   f.mod.scope = ["s1"]; f.render();
   assert.equal(find(f.tree, REVIEW), null);
   assert.ok(!f.state["delivery-radar.rows"].order.includes("pane:pm"));
@@ -1735,7 +1735,7 @@ test("the space filter hides a review's card, and one brought into view from els
 });
 
 test("a review closed fades where it was, and its record goes with it", () => {
-  const f = fixture(), a = f.add("A", "idle", 300); f.review(); f.mod.listH = 600; f.render();
+  const f = fixture(), a = f.add("A", "done", 300); f.review(); f.mod.listH = 600; f.render();
   assert.ok(f.mod.changed["pane:pm"]);
   f.context.panes = () => []; f.render();
   assert.ok(find(f.tree, "ghost-card-pane:pm"), "drawn inert while it leaves");
@@ -1745,7 +1745,7 @@ test("a review closed fades where it was, and its record goes with it", () => {
 });
 
 test("the rows the next and previous keys walk are the ones drawn, in order, with the one in view", () => {
-  const f = fixture(), a = f.add("A", "idle", 300); f.add("B", "working", 200); f.add("C", "idle", 100); f.add("W", "working", 50);
+  const f = fixture(), a = f.add("A", "done", 300); f.add("B", "working", 200); f.add("C", "done", 100); f.add("W", "working", 50);
   f.terms[2].labels.settled = "500:0"; a.focused = true; f.render();
   assert.deepEqual(JSON.parse(JSON.stringify(f.state["delivery-radar.rows"])), { order: ["A"], view: "A", cards: 1 }, "folded shelves keep their rows out of the walk");
   f.mod.workOpen = true; f.mod.open = true; f.render();
@@ -1757,7 +1757,7 @@ test("the rows the next and previous keys walk are the ones drawn, in order, wit
 });
 
 test("a hovered row that leaves the list (to the folded Working shelf) and comes back brings no card or Settle with it", () => {
-  const f = fixture(), a = f.add("A", "idle", 300); f.add("B", "idle", 200);
+  const f = fixture(), a = f.add("A", "done", 300); f.add("B", "done", 200);
   f.render();
   f.event("card-A", "on_hover", true); f.render(f.now + 50); f.render(f.now + 200);
   assert.ok(find(f.tree, "details-card-A"));
@@ -1819,7 +1819,7 @@ test("the Custom dialog's calendar walks by the arrows, stopping at today, and E
 // The fixture has no focus path. What it takes for keys to arrive at all: the handle a Popover moves the keyboard to is
 // on the panel, and Enter and Space, the Popover's own, are bound deeper in (checked for real against gpui-shell).
 test("the snooze menu's keys are wired to reach it", () => {
-  const f = fixture(); f.add("A", "idle", 100); f.render(); f.mod.hovered = "A"; f.render();
+  const f = fixture(); f.add("A", "done", 100); f.render(); f.mod.hovered = "A"; f.render();
   f.event("snooze-menu-A", "on_open_change", true); f.render();
   const pop = find(f.tree, "snooze-menu-A"), panel = find(f.tree, "snooze-panel-A");
   assert.deepEqual(JSON.parse(JSON.stringify([panel.style.opacity, panel.style.transition])), [[0], ["opacity", { duration: 150, easing: "ease-out" }]], "drawn clear once, as T3's menu fades in");
@@ -1834,7 +1834,7 @@ test("the snooze menu's keys are wired to reach it", () => {
 });
 
 test("the clock opens its menu without lifting or opening the card, and the card's details step aside", () => {
-  const f = fixture(); f.add("A", "idle", 100); f.render(); f.mod.hovered = "A"; f.render();
+  const f = fixture(); f.add("A", "done", 100); f.render(); f.mod.hovered = "A"; f.render();
   find(f.tree, "snooze-A").handlers.on_hover(true, f.cx); f.render();
   f.event("card-A", "on_mouse_down:left"); assert.equal(f.mod.drag ?? null, null);
   f.event("card-A", "on_click"); assert.deepEqual(f.calls, []);
@@ -1850,7 +1850,7 @@ test("the clock opens its menu without lifting or opening the card, and the card
 });
 
 test("an open snooze menu holds its card as hovered: the pointer going into the menu moves and dims nothing", () => {
-  const f = fixture(); f.add("A", "idle", 100); f.add("W", "working"); f.mod.workOpen = true; f.render();
+  const f = fixture(); f.add("A", "done", 100); f.add("W", "working"); f.mod.workOpen = true; f.render();
   // Where things sit: what's out of the flow and what's faded, for every control in the corner.
   const layout = (id) => { const walk = (n) => !n || typeof n !== "object" ? [] : [[n.key, "absolute" in n.style, n.style.opacity?.[0]], ...n.items.flatMap(walk)]; return walk(find(f.tree, `corner-${id}`)); };
   const look = (id) => [layout(id), find(f.tree, `card-${id}`).style.opacity[0], holding(f.tree, id).style.text_color[0]];
@@ -1872,7 +1872,7 @@ test("an open snooze menu holds its card as hovered: the pointer going into the 
 });
 
 test("a snoozed agent leaves the cards, working or not; undoing is no news, and it wakes where it was, marked Woke", async () => {
-  const f = fixture(), b = f.add("B", "idle", 200); f.add("A", "working", 100); f.add("C", "idle", 300);
+  const f = fixture(), b = f.add("B", "done", 200); f.add("A", "working", 100); f.add("C", "done", 300);
   f.mod.workOpen = true; f.mod.napOpen = true; f.mod.listH = 600;
   f.render(); f.mod.hovered = "A"; f.mod.napMenu = "A"; f.render();
   f.event("snooze-0-A", "on_click"); f.flush();
@@ -1910,7 +1910,7 @@ test("a snoozed agent leaves the cards, working or not; undoing is no news, and 
 });
 
 test("clicking Woke dismisses it, leaving the card alone", () => {
-  const f = fixture(); f.add("A", "idle", 200); f.label("A", "snoozed", "500");
+  const f = fixture(); f.add("A", "done", 200); f.label("A", "snoozed", "500");
   f.render();
   f.event("woke-A", "on_mouse_down:left"); f.event("woke-A", "on_click"); f.flush();
   assert.deepEqual([f.labelled, f.calls], [["label A snoozed="], []]);
@@ -1934,7 +1934,7 @@ test("a snoozed agent shows while it needs the person; a failure ends the snooze
 });
 
 test("an open menu holds keyboard mode only while the keyboard's in it", () => {
-  const f = fixture(); f.add("A", "idle", 100); f.render();
+  const f = fixture(); f.add("A", "done", 100); f.render();
   f.mod.napMenu = "A";
   assert.equal(Boolean(f.mod.fs.hold()), false, "open, the keyboard elsewhere (the Inbox hid with it open): no hold");
   f.mod.napKeys.focus();
@@ -1955,19 +1955,19 @@ test("an open menu closes when its card comes to need the person", () => {
 });
 
 test("Wake, pinning and Settle end a snooze; a pinned agent snoozes and keeps its pin", () => {
-  const f = fixture(); f.add("A", "idle", 100); f.add("B", "idle", 200); f.add("P", "idle", 300); f.pins = ["P"]; f.mod.napOpen = true;
+  const f = fixture(); f.add("A", "done", 100); f.add("B", "done", 200); f.add("P", "done", 300); f.pins = ["P"]; f.mod.napOpen = true;
   f.render(); f.mod.hovered = "P"; f.mod.napMenu = "P"; f.render();
   f.event("snooze-0-P", "on_click"); f.flush();
   f.label("P", "snoozed", String(3601000)); f.mod.hovered = null; f.render(2000);
   assert.deepEqual([f.pins, cards(f.tree), f.napping()], [["P"], ["B", "A"], ["P"]]);
   f.label("P", "snoozed", ""); f.render(3000);
   assert.deepEqual(cards(f.tree), ["P", "B", "A"], "awake, it's back among the pins");
-  // Wake leaves it where it was.
+  // Explicit Wake brings it to the front of Done.
   f.label("A", "snoozed", String(3600000)); f.render(4000);
   f.mod.hovered = "A"; f.render(4000); f.event("wake-A", "on_mouse_down:left"); f.event("wake-A", "on_click"); f.flush();
   assert.equal(f.labelled.at(-1), "label A snoozed=");
   f.label("A", "snoozed", ""); f.render(5000);
-  assert.deepEqual(f.active(), ["B", "A"]);
+  assert.deepEqual(f.active(), ["A", "B"]);
   // Pinning a snoozed agent wakes it: the drag does, as the agents list's pin does (it's the action's, not a pin seen later).
   f.label("B", "snoozed", String(3600000)); f.mod.listH = 600; f.render(6000);
   f.mod.drag = { from: "B", moved: true, y: 100, grab: 10, height: 30, target: { section: "pinned", before: null } }; f.render(7000);
@@ -1983,7 +1983,7 @@ test("Wake, pinning and Settle end a snooze; a pinned agent snoozes and keeps it
 });
 
 test("snoozing the agent in view moves on; opened from the shelf it stays, until it's given work", () => {
-  const f = fixture(), a = f.add("A", "idle", 300); f.add("B", "idle", 200); a.focused = true;
+  const f = fixture(), a = f.add("A", "done", 300); f.add("B", "done", 200); a.focused = true;
   f.render(); f.mod.hovered = "A"; f.mod.napMenu = "A"; f.render();
   f.event("snooze-1-A", "on_click");
   assert.deepEqual([f.calls.at(-1)[0], f.calls.at(-1)[1].terminal], ["agent.focus", "B"]);
@@ -1997,17 +1997,17 @@ test("snoozing the agent in view moves on; opened from the shelf it stays, until
 });
 
 test("a drag wakes a row out of the shelf, with its badge; nothing drags in, and a sweep wakes the run", () => {
-  const f = fixture(); f.add("A", "idle", 300); f.add("B", "idle", 200); f.add("C", "idle", 100); f.mod.napOpen = true; f.mod.listH = 600;
+  const f = fixture(); f.add("A", "done", 300); f.add("B", "done", 200); f.add("C", "done", 100); f.mod.napOpen = true; f.mod.listH = 600;
   f.label("A", "snoozed", "3600000"); f.label("B", "snoozed", "3700000"); f.render();
   assert.deepEqual([f.napping(), f.order], [["A", "B"], ["C", "A", "B"]]);
   // A card lifted over the shelf has nowhere to land.
-  f.mod.drag = { from: "C", moved: true, y: 400, grab: 10, height: 82, target: { section: "active" } }; f.render();
+  f.mod.drag = { from: "C", moved: true, y: 400, grab: 10, height: 82, target: { section: "done" } }; f.render();
   f.event("slim-A", "on_mouse_move");
   assert.equal(f.mod.drag.target, null);
   f.event("delivery-radar-root", "on_mouse_up:left"); f.flush();
   assert.deepEqual(f.labelled, []);
   // Out of it into Active.
-  f.mod.drag = { from: "A", moved: true, y: 100, grab: 10, height: 30, target: { section: "active" } }; f.render();
+  f.mod.drag = { from: "A", moved: true, y: 100, grab: 10, height: 30, target: { section: "done" } }; f.render();
   assert.ok(find(f.tree, "badge-wake"), "the lifted row says Wake");
   assert.ok(find(f.tree, "ghost-slim-A"));
   f.event("delivery-radar-root", "on_mouse_up:left"); f.flush();
@@ -2015,12 +2015,12 @@ test("a drag wakes a row out of the shelf, with its badge; nothing drags in, and
   f.label("A", "snoozed", ""); f.mod.dropped = 0; f.render(2000);
   assert.deepEqual([f.active(), f.napping()], [["A", "C"], ["B"]]);
   // A pinned one dragged out wakes where it was, as Wake does: its badge says Wake, not Unpin.
-  const g = fixture(); g.add("P", "idle", 300); g.add("Q", "idle", 200); g.pins = ["P"]; g.mod.napOpen = true; g.mod.listH = 600;
+  const g = fixture(); g.add("P", "done", 300); g.add("Q", "done", 200); g.pins = ["P"]; g.mod.napOpen = true; g.mod.listH = 600;
   g.label("P", "snoozed", "3600000"); g.render();
-  g.mod.drag = { from: "P", moved: true, y: 100, grab: 10, height: 30, target: { section: "active" } }; g.render();
+  g.mod.drag = { from: "P", moved: true, y: 100, grab: 10, height: 30, target: { section: "done" } }; g.render();
   assert.ok(find(g.tree, "badge-wake"));
   g.event("delivery-radar-root", "on_mouse_up:left"); g.flush();
-  assert.deepEqual([g.pins, g.labelled, g.mod.notice ?? null], [["P"], ["label P snoozed="], null]);
+  assert.deepEqual([g.pins, g.labelled, g.mod.notice ?? null], [["P"], ["label P herdr.pinned=1", "label P snoozed="], null]);
   // A sweep over the shelf's rows wakes them all.
   f.label("A", "snoozed", "3600000"); f.labelled.length = 0; f.render(3000); f.mod.hovered = "A"; f.render(3000);
   f.event("wake-A", "on_mouse_down:left");
@@ -2029,14 +2029,15 @@ test("a drag wakes a row out of the shelf, with its badge; nothing drags in, and
   assert.ok(find(f.tree, "badge-wake"));
   f.event("delivery-radar-root", "on_mouse_up:left"); f.flush();
   assert.deepEqual(f.labelled, ["label A snoozed=", "label B snoozed="]);
+  assert.ok(f.mod.changed.A.returned && f.mod.changed.B.returned);
 });
 
 test("folding Snoozed slides its header with the list, between Working and Settled", () => {
-  const f = fixture(); f.add("A", "idle", 300); f.add("B", "idle", 200); f.add("C", "working", 100); f.mod.listH = 600;
+  const f = fixture(); f.add("A", "done", 300); f.add("B", "done", 200); f.add("C", "working", 100); f.mod.listH = 600;
   f.label("A", "snoozed", "3600000"); f.label("B", "settled", "500:0"); f.render();
   const kids = inboxChildren(f.tree);
   const headers = kids.flatMap((n) => shelfHeaders.filter((id) => find(n, id)));
-  assert.deepEqual(headers, shelfHeaders);
+  assert.deepEqual(headers, ["working-header", "snoozed-header", "settled-header"]);
   assert.ok(f.mod.motion.at.has("m:snoozed"), "a marker, so rows don't pass over it");
   const y = f.mod.motion.at.get("m:snoozed").y;
   f.mod.napOpen = true; f.render(1100);
@@ -2052,7 +2053,7 @@ test("a run that stops under a snooze skips the grace, as a settled one's: awake
 });
 
 test("the next and previous keys walk the shelf's rows when it's open, and only the one in view when it's folded", () => {
-  const f = fixture(), a = f.add("A", "idle", 300); f.add("B", "idle", 200); f.add("C", "idle", 100);
+  const f = fixture(), a = f.add("A", "done", 300); f.add("B", "done", 200); f.add("C", "done", 100);
   f.label("A", "snoozed", "3600000"); f.label("B", "snoozed", "3700000"); f.render();
   assert.deepEqual(Array.from(f.state["delivery-radar.rows"].order), ["C"]);
   a.focused = true; f.render();
@@ -2064,7 +2065,7 @@ test("the next and previous keys walk the shelf's rows when it's open, and only 
 test("a duration counts from the click; a clock time that passed since the menu was drawn is refused", () => {
   const at = (h, m = 0, s = 0) => new Date(2026, 10, 3, h, m, s).getTime();
   const row = (f, label) => find(f.tree, "snooze-panel-A").items.findIndex((r) => texts(r).includes(label));
-  const f = fixture(); f.add("A", "idle", 100); f.add("B", "idle", 90); f.mod.hovered = "A"; f.mod.napMenu = "A"; f.render(at(17, 59, 50));
+  const f = fixture(); f.add("A", "done", 100); f.add("B", "done", 90); f.mod.hovered = "A"; f.mod.napMenu = "A"; f.render(at(17, 59, 50));
   const evening = row(f, "This evening");
   f.now = at(18, 0, 10);
   f.event(`snooze-${evening}-A`, "on_click"); f.flush();
@@ -2081,7 +2082,7 @@ test("a duration counts from the click; a clock time that passed since the menu 
 });
 
 test("snoozing with the pointer still on the clock leaves nothing lit: the row opens and details come back", () => {
-  const f = fixture(); f.add("A", "idle", 300); f.add("B", "idle", 200); f.mod.napOpen = true; f.mod.listH = 600;
+  const f = fixture(); f.add("A", "done", 300); f.add("B", "done", 200); f.mod.napOpen = true; f.mod.listH = 600;
   f.render(); f.mod.hovered = "A"; f.render();
   find(f.tree, "snooze-A").handlers.on_hover(true, f.cx); f.mod.napMenu = "A"; f.mod.napAt = 0; f.render();
   f.event("snooze-panel-A", "on_action:delivery_radar_snooze_pick"); f.flush();
@@ -2094,7 +2095,7 @@ test("snoozing with the pointer still on the clock leaves nothing lit: the row o
 });
 
 test("a label write that keeps failing is tried once a minute from render, and a click still tries at once", async () => {
-  const f = fixture(), a = f.add("A", "idle", 100); f.label("A", "snoozed", "5000"); f.render();
+  const f = fixture(), a = f.add("A", "done", 100); f.label("A", "snoozed", "5000"); f.render();
   let writes = 0; f.context.hc = async () => { writes++; return { code: 1, stderr: "boom" }; };
   const settle = () => new Promise((r) => setImmediate(r));
   a.focused = true;
@@ -2108,7 +2109,7 @@ test("a label write that keeps failing is tried once a minute from render, and a
 });
 
 test("a quick Undo stays undone while its writes are under way, whichever lands last", async () => {
-  const f = fixture(), a = f.add("A", "idle", 300); f.mod.open = true; a.focused = true; f.render();
+  const f = fixture(), a = f.add("A", "done", 300); f.mod.open = true; a.focused = true; f.render();
   const held = []; f.context.hc = (args) => new Promise((done) => { f.labelled.push(args.join(" ")); held.push(done); });
   const shown = () => [f.active(), f.settled()];
   const answer = async (i) => { held[i]({ code: 0 }); await new Promise(setImmediate); f.flush(); };
@@ -2129,7 +2130,7 @@ test("a quick Undo stays undone while its writes are under way, whichever lands 
 });
 
 test("undoing a Settle brings back a snooze that hasn't run out", () => {
-  const f = fixture(), a = f.add("A", "idle", 300); f.add("B", "idle", 200); f.label("A", "snoozed", "3600000"); a.focused = true; f.render();
+  const f = fixture(), a = f.add("A", "done", 300); f.add("B", "done", 200); f.label("A", "snoozed", "3600000"); a.focused = true; f.render();
   f.settle(); f.flush();
   assert.deepEqual(f.labelled, ["label A settled=1000:0", "label A snoozed="]);
   f.label("A", "settled", "1000:0"); f.label("A", "snoozed", ""); f.render(1100);
@@ -2147,7 +2148,7 @@ test("undoing a Settle brings back a snooze that hasn't run out", () => {
 
 test("still at work when it wakes, it says Working and Woke; hovered, Woke stays beside the controls", () => {
   const f = fixture(), a = f.add("A", "working", 100); f.mod.workOpen = true; f.label("A", "snoozed", "500"); f.render();
-  assert.deepEqual(f.working(), ["A"]);
+  assert.deepEqual(f.active(), ["A"]);
   const says = () => texts(find(f.tree, "corner-A"));
   assert.ok(says().includes("Working") && says().includes("Woke"));
   f.mod.hovered = "A"; f.render();
@@ -2158,7 +2159,7 @@ test("still at work when it wakes, it says Working and Woke; hovered, Woke stays
 });
 
 test("a run that ends under a snooze lifts the agent when it wakes: it came back to the person, as T3's returns", () => {
-  const f = fixture(), a = f.add("A", "idle", 100); f.add("B", "idle", 200); f.add("C", "idle", 300);
+  const f = fixture(), a = f.add("A", "done", 100); f.add("B", "done", 200); f.add("C", "done", 300);
   f.label("A", "snoozed", "100000"); f.render();
   a.status = "working"; f.render(2000);
   a.status = "done"; f.terms[0].status = "done"; f.terms[0].turn++; f.render(50000);
@@ -2167,7 +2168,7 @@ test("a run that ends under a snooze lifts the agent when it wakes: it came back
 });
 
 test("a pinned card offers Settle beside the clock, as T3's; settling drops the pin, and Undo brings it back in its place", async () => {
-  const f = fixture(); f.add("P", "idle", 300); f.add("Q", "idle", 200); f.add("A", "idle", 100); f.pins = ["P", "Q"];
+  const f = fixture(); f.add("P", "done", 300); f.add("Q", "done", 200); f.add("A", "done", 100); f.pins = ["P", "Q"];
   f.render(); f.mod.hovered = "P"; f.render();
   assert.ok(find(f.tree, "settle-P").handlers.on_click);
   assert.ok(find(f.tree, "snooze-P"));
@@ -2183,7 +2184,7 @@ test("a pinned card offers Settle beside the clock, as T3's; settling drops the 
   f.event("settle-P", "on_click"); f.flush();
   await new Promise(setImmediate);
   assert.deepEqual(f.pins, ["Q"]);
-  assert.deepEqual(f.labelled, ["label P settled=1000:0"]);
+  assert.deepEqual(f.labelled.filter(l => l.includes(" settled=")), ["label P settled=1000:0"]);
   f.label("P", "settled", "1000:0"); f.render(1100);
   f.mod.hovered = "Q"; f.render(1100);
   f.event("settle-Q", "on_click"); f.flush();
@@ -2198,7 +2199,7 @@ test("a pinned card offers Settle beside the clock, as T3's; settling drops the 
 });
 
 test("Undo puts back the pin it took, in its place, and leaves one made since", () => {
-  const f = fixture(); f.add("P", "idle", 300); f.add("Q", "idle", 200); f.add("B", "idle", 100); f.pins = ["P", "Q"];
+  const f = fixture(); f.add("P", "done", 300); f.add("Q", "done", 200); f.add("B", "done", 100); f.pins = ["P", "Q"];
   f.render(); f.mod.hovered = "P"; f.render();
   f.event("settle-P", "on_click"); f.flush(); f.render(1100);
   f.pins = ["Q", "B"]; f.render(1200);
@@ -2206,20 +2207,20 @@ test("Undo puts back the pin it took, in its place, and leaves one made since", 
   assert.deepEqual(f.pins, ["P", "Q", "B"]);
   // A drag's unpin too; one pinned again meanwhile is left alone.
   f.flush(); f.label("P", "settled", ""); f.mod.dropped = 0; f.render(7000); f.mod.listH = 600; f.render(7000);
-  f.mod.drag = { from: "P", moved: true, y: 300, grab: 10, height: 30, target: { section: "active" } }; f.render(7000);
+  f.mod.drag = { from: "P", moved: true, y: 300, grab: 10, height: 30, target: { section: "done" } }; f.render(7000);
   f.event("delivery-radar-root", "on_mouse_up:left"); f.render(7100);
   assert.deepEqual([f.pins, f.mod.notice.action], [["Q", "B"], "Unpinned"]);
   f.pins = ["Q", "C", "B"]; f.mod.undo(f.cx);
   assert.deepEqual(f.pins, ["P", "Q", "C", "B"]);
   f.pins = ["Q", "P"]; f.render(7200);
-  f.mod.drag = { from: "Q", moved: true, y: 300, grab: 10, height: 30, target: { section: "active" } }; f.render(7200);
+  f.mod.drag = { from: "Q", moved: true, y: 300, grab: 10, height: 30, target: { section: "done" } }; f.render(7200);
   f.event("delivery-radar-root", "on_mouse_up:left"); f.pins = ["Q", "P"]; f.mod.undo(f.cx);
   assert.deepEqual(f.pins, ["Q", "P"]);
 });
 
 
 test("the settle key and a drag to Settled take a pinned agent too; Undo restores its pin and its snooze", async () => {
-  const f = fixture(), a = f.add("A", "idle", 300); f.add("B", "idle", 200); f.pins = ["A"]; a.focused = true; f.render();
+  const f = fixture(), a = f.add("A", "done", 300); f.add("B", "done", 200); f.pins = ["A"]; a.focused = true; f.render();
   f.settle(); f.flush();
   await new Promise(setImmediate);
   assert.deepEqual([f.pins, f.calls.at(-1)[1].terminal], [[], "B"], "and the view moves on");
@@ -2240,13 +2241,13 @@ test("the settle key and a drag to Settled take a pinned agent too; Undo restore
   f.label("A", "settled", "1300:0"); f.label("A", "snoozed", ""); f.mod.dropped = 0; f.render(1400);
   f.labelled.length = 0;
   find(f.tree, "undo-notice-undo").handlers.on_click({}, f.cx); f.flush();
-  assert.deepEqual([f.pins, f.labelled], [["A"], ["label A settled=", "label A snoozed=3600000"]]);
+  assert.deepEqual([f.pins, f.labelled], [["A"], ["label A herdr.pinned=1", "label A settled=", "label A snoozed=3600000"]]);
   f.label("A", "settled", ""); f.label("A", "snoozed", "3600000"); f.labelled.length = 0; f.render(1500); f.flush();
   assert.deepEqual([f.labelled, f.napping()], [[], ["A"]], "a pin coming back doesn't wake it");
 });
 
 test("a sweep from a pinned card's Settle stays among the pins", async () => {
-  const f = fixture(); f.add("P", "idle", 300); f.add("Q", "idle", 200); f.add("A", "idle", 100); f.pins = ["P", "Q"];
+  const f = fixture(); f.add("P", "done", 300); f.add("Q", "done", 200); f.add("A", "done", 100); f.pins = ["P", "Q"];
   f.render(); f.mod.hovered = "P"; f.render();
   f.event("settle-P", "on_mouse_down:left");
   f.event("delivery-radar-root", "on_mouse_move", { position: { x: 20, y: 300 } }); f.render();
@@ -2254,11 +2255,11 @@ test("a sweep from a pinned card's Settle stays among the pins", async () => {
   f.event("delivery-radar-root", "on_mouse_up:left"); f.flush();
   await new Promise(setImmediate);
   assert.deepEqual(f.pins, []);
-  assert.deepEqual(f.labelled.map((l) => l.split("=")[0]), ["label P settled", "label Q settled"]);
+  assert.deepEqual(f.labelled.filter(l => l.includes(" settled=")).map((l) => l.split("=")[0]), ["label P settled", "label Q settled"]);
 });
 
 test("the snooze menu, opened by the pointer, lights nothing until the pointer or a key gets there; by keys, its first row", () => {
-  const f = fixture(); f.add("A", "idle", 100); f.render(); f.mod.hovered = "A"; f.render();
+  const f = fixture(); f.add("A", "done", 100); f.render(); f.mod.hovered = "A"; f.render();
   const lit = () => find(f.tree, "snooze-panel-A").items.filter((r) => r.key).findIndex((r) => r.style.bg);
   f.event("snooze-menu-A", "on_open_change", true); f.render();
   assert.equal(lit(), 0, "opened by keys (no press on its button): the first row lit");
@@ -2280,7 +2281,7 @@ test("the snooze menu, opened by the pointer, lights nothing until the pointer o
 });
 
 test("Custom… opens the dialog; its answer snoozes as a preset does, with its Undo, unless the agent came to need the person", () => {
-  const f = fixture(), a = f.add("A", "idle", 300); f.add("B", "idle", 200); f.render(); f.mod.hovered = "A"; f.mod.napMenu = "A"; f.render();
+  const f = fixture(), a = f.add("A", "done", 300); f.add("B", "done", 200); f.render(); f.mod.hovered = "A"; f.mod.napMenu = "A"; f.render();
   const panel = find(f.tree, "snooze-panel-A").items, i = panel.filter((r) => r.key).findIndex((r) => texts(r).includes("Custom…"));
   assert.equal(panel.filter((r) => r.key).length - 1, i, "last, under a separator");
   const opened = []; f.context.openOverlay = (o) => opened.push(o);
@@ -2294,15 +2295,15 @@ test("Custom… opens the dialog; its answer snoozes as a preset does, with its 
   f.mod.customSnooze("A:9000000", f.cx); f.flush();
   assert.deepEqual(f.labelled, []);
   // A machine's address has its own separators.
-  f.add("m.1/a:b", "idle", 100); f.render(2100);
+  f.add("m.1/a:b", "done", 100); f.render(2100);
   f.mod.customSnooze("m.1/a:b:9000000", f.cx); f.flush();
   assert.deepEqual(f.labelled, ["label m.1/a:b snoozed=9000000"]);
 });
 
 for (const blocked of ["agent", "sub-agent"]) {
   test(`standalone Custom Snooze refuses a newly blocked ${blocked} before the next draw`, async () => {
-    const f = fixture(), a = f.add("A", "idle", 300);
-    a.focused = true; f.add("B", "idle", 200);
+    const f = fixture(), a = f.add("A", "done", 300);
+    a.focused = true; f.add("B", "done", 200);
     f.mod.hovered = "A"; f.mod.napMenu = "A"; f.render(); f.flush();
     const opened = [];
     f.context.openOverlay = o => opened.push(o);
@@ -2316,7 +2317,7 @@ for (const blocked of ["agent", "sub-agent"]) {
   });
 
   test(`tab-bar Custom Snooze refuses a newly blocked ${blocked}`, { skip: !fs.existsSync(path.join(__dirname, "../t3-tabs/main.js")) }, async () => {
-    const f = fixture(), a = f.add("A", "idle", 300);
+    const f = fixture(), a = f.add("A", "done", 300);
     a.focused = true;
     const tabs = f.loadTabs();
     f.render();
@@ -2407,7 +2408,7 @@ test("the Custom dialog's calendar lets days gone by be seen but not picked, and
 });
 
 test("a far-off snooze wakes on time: its timer is re-armed a day at a time", () => {
-  const f = fixture(); f.add("A", "idle", 100); f.label("A", "snoozed", String(1000 + 3 * 86400000)); f.render();
+  const f = fixture(); f.add("A", "done", 100); f.label("A", "snoozed", String(1000 + 3 * 86400000)); f.render();
   const armed = () => f.timers.filter((t) => !t.cancelled).map((t) => t.at - f.now);
   assert.ok(armed().includes(86400000));
   assert.ok(!armed().some((ms) => ms > 86400000));
@@ -2415,7 +2416,7 @@ test("a far-off snooze wakes on time: its timer is re-armed a day at a time", ()
 });
 
 test("a Settle the core refuses takes its Undo notice back", async () => {
-  const f = fixture(), a = f.add("A", "idle", 100);
+  const f = fixture(), a = f.add("A", "done", 100);
   a.focused = true;
   f.context.hc = async () => ({ code: 1, stderr: "write denied" });
   f.render();
@@ -2429,7 +2430,7 @@ test("a Settle the core refuses takes its Undo notice back", async () => {
 });
 
 test("a row's card fades when a control in the row is lit and when another row's opens at once", () => {
-  const f = fixture(); f.add("A", "idle", 100); f.add("B", "idle", 200); f.render();
+  const f = fixture(); f.add("A", "done", 100); f.add("B", "done", 200); f.render();
   const card = (x) => find(f.tree, `details-card-${x}`);
   f.event("card-A", "on_hover", true); f.render(f.now + 150); f.render(f.now + 34);
   assert.deepEqual([card("A").style.opacity, card("A").style.left], [[1], [0]]);
@@ -2465,7 +2466,7 @@ test("a row's card goes when its leave never comes: the pointer's elsewhere, or 
     for (const x of [30, 12]) { f.pointer = { x, y: 110 }; f.event("card-A", "on_mouse_move", { position: f.pointer, local_position: f.pointer, bounds: { ...box, x: 0 } }); }
   };
   for (const [active, away] of [[true, (f) => { f.pointer = { x: 20, y: 300 }; }], [false, (f) => { f.pointer = { x: 20, y: 300 }; }], [false, pastEdge]]) {
-    const f = fixture(); f.add("A", "idle", 100); f.render();
+    const f = fixture(); f.add("A", "done", 100); f.render();
     f.active = active;
     const polling = () => f.watches.filter((w) => !w.cancelled).length, before = polling();
     const card = () => find(f.tree, "details-card-A");
@@ -2494,7 +2495,7 @@ test("window deactivation cancels a valid drop and sweep near the bottom without
     f.event(control, "on_mouse_down:left");
     f.pointer = { x: 150, y: 790 };
     f.event("delivery-radar-root", "on_mouse_move", { position: f.pointer, local_position: f.pointer, bounds: { x: 0, y: 0, width: 300, height: 800 } });
-    if (control === "slim-A") f.mod.drag.target = { section: "active" };
+    if (control === "slim-A") f.mod.drag.target = { section: "done" };
     f.render();
     f.active = false; f.tick(); f.flush();
     assert.deepEqual(f.labelled, [], `${control}: never commit the last target when the window deactivates`);
@@ -2558,7 +2559,7 @@ test("the pin button unpins without opening or dragging, and Undo puts the pin b
   assert.deepEqual(f.pins, ["C", "B"]);
   f.mod.undo(f.cx);
   assert.deepEqual(f.pins, ["C", "A", "B"]);
-  assert.deepEqual([f.labelled, f.calls], [[], []]);
+  assert.deepEqual([f.labelled, f.calls], [["label A herdr.pinned=1", "label B herdr.pinned=1", "label C herdr.pinned=1", "label A herdr.pinned=", "label A herdr.pinned=1"], []]);
 });
 
 test("a drag or sweep ends when its leave never comes, by the same rule as a leave", () => {
@@ -2569,18 +2570,18 @@ test("a drag or sweep ends when its leave never comes, by the same rule as a lea
     f.pointer = { x, y };
     f.event("delivery-radar-root", "on_mouse_move", { position: f.pointer, local_position: f.pointer, bounds: box });
   };
-  const build = () => { const f = fixture(); f.add("A", "idle", 300); f.add("B", "idle", 200); f.label("A", "settled", "500:0"); f.mod.open = true; f.mod.listH = 600; f.render(); return f; };
+  const build = () => { const f = fixture(); f.add("A", "done", 300); f.add("B", "done", 200); f.label("A", "settled", "500:0"); f.mod.open = true; f.mod.listH = 600; f.render(); return f; };
   // Past the right edge from near it: back where it was, the keyboard back with it.
   const f = build(), polling = () => f.watches.filter((w) => !w.cancelled).length, before = polling();
   f.context.focused = () => ({ pane: "pm", terminal: "A" });
-  lift(f, 280, 400); f.mod.drag.target = { section: "active" }; f.render();
+  lift(f, 280, 400); f.mod.drag.target = { section: "done" }; f.render();
   assert.equal(polling(), before + 1);
   f.tick(); assert.ok(f.mod.drag, "the pointer's in the sidebar: nothing yet");
   f.pointer = { x: 900, y: 400 }; f.tick(); f.flush();
   assert.deepEqual([f.mod.drag, f.labelled, plain(f.calls.at(-1))], [null, [], ["pane.focus", { pane: "pm" }]]);
   f.tick(); assert.equal(polling(), before, "nothing left polling");
   // Off the bottom edge: it lands where its badge says.
-  const g = build(); lift(g, 150, 790); g.mod.drag.target = { section: "active" }; g.render();
+  const g = build(); lift(g, 150, 790); g.mod.drag.target = { section: "done" }; g.render();
   g.pointer = { x: 150, y: 900 }; g.tick(); g.flush();
   assert.deepEqual([g.mod.drag, g.labelled], [null, ["label A settled="]]);
   // The window going inactive with the release out of its sight ends it too.
@@ -2605,7 +2606,7 @@ test("a drag or sweep ends when its leave never comes, by the same rule as a lea
 
 test("a row's card goes when the pointer heads out of the window from it, and stays when it stops on the row", () => {
   const box = { x: 0, y: 100, width: 200, height: 36 };
-  const f = fixture(); f.add("A", "idle", 100); f.render();
+  const f = fixture(); f.add("A", "done", 100); f.render();
   const card = () => find(f.tree, "details-card-A");
   const move = (x, y) => { f.pointer = { x, y }; f.event("card-A", "on_mouse_move", { position: f.pointer, local_position: { x, y: y - 100 }, bounds: box }); };
   f.event("card-A", "on_hover", true); f.render(f.now + 150); f.render(f.now + 34);
@@ -2618,7 +2619,7 @@ test("a row's card goes when the pointer heads out of the window from it, and st
 });
 
 test("a card with no box yet stays while the pointer holds still; moving, with no move reported on the row, it has left", () => {
-  const f = fixture(); f.add("A", "idle", 100); f.render();
+  const f = fixture(); f.add("A", "done", 100); f.render();
   f.pointer = { x: 40, y: 120 };
   f.event("card-A", "on_hover", true); f.render(f.now + 150); f.render(f.now + 34);
   f.tick(); f.render();
@@ -2629,7 +2630,7 @@ test("a card with no box yet stays while the pointer holds still; moving, with n
 });
 
 test("hovering works in a window that isn't active, as T3's: it doesn't flash and go", () => {
-  const f = fixture(); f.add("A", "idle", 100); f.render();
+  const f = fixture(); f.add("A", "done", 100); f.render();
   f.active = false;
   f.event("card-A", "on_hover", true);
   f.tick(); f.render();
@@ -2647,7 +2648,7 @@ test("hovering works in a window that isn't active, as T3's: it doesn't flash an
 });
 
 test("the window going inactive under a still pointer leaves its hover as it is", () => {
-  const f = fixture(); f.add("A", "idle", 100); f.render();
+  const f = fixture(); f.add("A", "done", 100); f.render();
   f.event("card-A", "on_hover", true); f.render(f.now + 150); f.render(f.now + 34);
   f.active = false;
   f.tick(); f.render();
@@ -2656,7 +2657,7 @@ test("the window going inactive under a still pointer leaves its hover as it is"
 });
 
 test("a card and a settled row measure as T3's, and the lists stack as its does", () => {
-  const f = fixture(); f.add("A", "idle", 100); f.add("B", "idle", 200); f.terms[1].labels.settled = "500:0"; f.mod.open = true; f.render();
+  const f = fixture(); f.add("A", "done", 100); f.add("B", "done", 200); f.terms[1].labels.settled = "500:0"; f.mod.open = true; f.render();
   const num = (n, k) => n.style[k]?.[0], card = find(f.tree, "card-A");
   assert.deepEqual([num(card.items[0], "h"), num(card.items[1], "h"), num(card.items[1], "mt")], [20, 20, 4], "its lines, 4 apart");
   const slim = find(f.tree, "slim-B");
@@ -2666,7 +2667,7 @@ test("a card and a settled row measure as T3's, and the lists stack as its does"
 });
 
 test("Inbox scroll containers keep vertical padding as child spacers so an un-overflowed list cannot scroll", () => {
-  const f = fixture(); f.add("A", "idle", 100); f.add("B", "idle", 200); f.render();
+  const f = fixture(); f.add("A", "done", 100); f.add("B", "done", 200); f.render();
   const list = find(f.tree, "inbox-list");
   assert.deepEqual([list.style.pt, list.style.pb], [undefined, undefined], "inbox-list has no pt/pb on overflow_y_scroll");
   assert.deepEqual([find(list, "inbox-top-pad")?.style.h, find(list, "inbox-bottom-pad")?.style.h], [[8], [8]], "inbox-list top/bottom spacing lives in flex_none spacers");
@@ -2679,8 +2680,8 @@ test("Inbox scroll containers keep vertical padding as child spacers so an un-ov
 });
 
 test("standalone Undo notice omits its summary whole when short of room and brings it back when room or text fits", () => {
-  const f = fixture(), a = f.add("A", "idle", 300);
-  f.add("B", "idle", 200);
+  const f = fixture(), a = f.add("A", "done", 300);
+  f.add("B", "done", 200);
   const zoom = 2;
   f.context.settings = () => ({ zoom });
   f.context.keys = () => [{ action: "t3-tabs.undo", keys: "cmd-shift-z" }];
@@ -2795,7 +2796,7 @@ test("60000ms timer only calls cx.notify() when Inbox is visible", () => {
 test("layout Inbox delegates failed/turned snooze clearing to t3-tabs and only clears woke-on-view; standalone keeps all", () => {
   // Layout mode (props().home is set): failed and turned do NOT trigger setLabelDue in delivery-radar; woke-on-view still clears.
   {
-    const f = fixture(), a = f.add("A", "idle", 100), b = f.add("B", "idle", 100), c = f.add("C", "idle", 100);
+    const f = fixture(), a = f.add("A", "done", 100), b = f.add("B", "done", 100), c = f.add("C", "done", 100);
     f.context.props = () => ({ home: "t3-tabs.home" });
     f.label("A", "snoozed", "9000");
     f.label("B", "snoozed", "9000");
@@ -2812,7 +2813,7 @@ test("layout Inbox delegates failed/turned snooze clearing to t3-tabs and only c
   }
   // Standalone mode (no props().home): keeps failed/turned/woke clearing.
   {
-    const f = fixture(), a = f.add("A", "idle", 100), b = f.add("B", "idle", 100);
+    const f = fixture(), a = f.add("A", "done", 100), b = f.add("B", "done", 100);
     f.label("A", "snoozed", "9000");
     f.label("B", "snoozed", "9000");
     f.render(1000);
@@ -3059,4 +3060,336 @@ test("Windows WSL mode remembers missing sh across folders", async () => {
   assert.equal(await f.scan("/home/one"), undefined);
   assert.equal(await f.scan("/home/two"), undefined);
   assert.equal(attempts, 1);
+});
+
+function restartRadar(f) {
+  const g = fixture();
+  Object.assign(g, { data: f.data, rows: f.rows, terms: f.terms, pins: f.pins, state: f.state });
+  g.mod.init({}, g.cx);
+  g.render(f.now + 1);
+  return g;
+}
+
+function radarDrop(f, from, section, before = null) {
+  f.mod.drag = { from, moved: true, y: 120, grab: 8, height: 36, target: { section, before } };
+  f.render();
+  f.event("delivery-radar-root", "on_mouse_up:left");
+  f.flush();
+  f.render(f.now + 300);
+}
+
+test("exclusive homes, wait ties, folded and scoped order, persisted shelves and search", () => {
+  const f = fixture();
+  f.add("X-block", "blocked", 400);
+  f.add("X-error", "idle", 100); f.terms.at(-1).status = "error";
+  f.add("X-child", "idle", 100);
+  f.terms.push({ address: "kid", state: "live", status: "blocked", parent: "X-child" });
+  f.add("X-pin", "working"); f.add("X-done"); f.add("X-work", "working");
+  const idle = f.add("X-idle", "idle");
+  f.add("X-nap", "working"); f.add("X-put"); f.add("X-away", "idle").space = "s2";
+  f.pins = ["X-pin", "X-block", "X-nap", "X-block"];
+  f.label("X-child", "settled", "1:0"); f.label("X-child", "snoozed", "5000");
+  f.mod.pending.snoozed["X-block"] = "5000";
+  f.mod.pending.settled["X-block"] = "100:0";
+  f.label("X-nap", "snoozed", "5000"); f.label("X-put", "settled", "400:0");
+  f.mod.scope = ["s1"]; f.data.set("scope", '["s1"]'); f.render();
+  const order = ["X-child", "X-error", "X-block", "X-pin", "X-done", "X-work", "X-idle", "X-nap", "X-put"];
+  const drawn = g => Array.from(g.state["delivery-radar.rows"].order);
+  assert.deepEqual(f.order, order);
+  assert.deepEqual(drawn(f), order.slice(0, 5));
+  assert.ok(find(find(f.tree, "card-X-block"), "unpin-X-block"));
+  assert.deepEqual(cards(f.tree), order.slice(0, 5));
+  idle.focused = true; f.render();
+  assert.deepEqual(drawn(f), [...order.slice(0, 5), "X-idle"]);
+  idle.focused = false; f.render();
+  const search = searchInbox(f); search.query("X");
+  assert.deepEqual(searchResults(f), order);
+  search.query("");
+  for (const id of shelfHeaders) {
+    assert.ok(texts(find(f.tree, id)).includes("1"));
+    f.event(id, "on_click");
+  }
+  f.render(); assert.deepEqual(drawn(f), order);
+  const g = restartRadar(f);
+  assert.deepEqual(drawn(g), order);
+  assert.deepEqual(g.order, order);
+  g.render(5001);
+  assert.deepEqual(g.napping(), []);
+  assert.equal(g.order[4], "X-nap");
+});
+
+test("idle returns survive collapse and reload until seen, new work or Settle", () => {
+  for (const action of ["unsettle", "signal", "wake", "drag"]) {
+    const f = fixture(), a = f.add("A", "idle");
+    const nap = action === "wake" || action === "drag";
+    const key = nap ? "snoozed" : "settled";
+    f.label("A", key, nap ? "9000" : "10:0");
+    f.mod.open = f.mod.napOpen = true; f.mod.hovered = "A"; f.render();
+    if (action === "drag") radarDrop(f, "A", "done");
+    else if (action === "signal") f.state["t3-tabs.unsettled"] = { A: 123 };
+    else f.event(action + "-A", "on_click");
+    f.label("A", key, ""); f.render();
+    assert.equal(JSON.parse(f.data.get("changes")).A.returned, true, action);
+    const g = restartRadar(f);
+    assert.deepEqual(cards(g.tree), ["A"], action);
+    assert.equal(g.mod.idleOpen, false);
+    if (action === "signal") a.status = "working";
+    else if (action === "drag") g.label("A", "settled", "1400:0");
+    else a.focused = true;
+    g.render(1500);
+    assert.equal(g.mod.changed.A.returned, undefined);
+    a.focused = false; g.render();
+    assert.deepEqual(cards(g.tree), []);
+  }
+});
+
+test("a return issued in view waits for focus to leave, including explicit Wake", () => {
+  for (const nap of [true, false]) {
+    const f = fixture(), a = f.add("A", "idle");
+    a.focused = true; f.mod.hovered = "A";
+    f.label("A", nap ? "snoozed" : "settled", nap ? "4000" : "10:0"); f.render();
+    f.event(nap ? "wake-A" : "unsettle-A", "on_click"); f.render(); f.render();
+    assert.equal(f.mod.changed.A.returned, true);
+    a.focused = false; f.render();
+    assert.equal(f.mod.changed.A.returned, undefined);
+    assert.deepEqual(cards(f.tree), []);
+  }
+});
+
+test("pin, settle, Snooze Undo and automatic clears do not create explicit returns", () => {
+  for (const action of ["pin", "settle", "undo", "expiry"]) {
+    const f = fixture(), a = f.add("A", "idle");
+    f.mod.napOpen = true; f.mod.hovered = "A";
+    if (action === "undo") {
+      f.mod.idleOpen = true; f.mod.napMenu = "A"; f.render();
+      f.event("snooze-0-A", "on_click"); f.mod.undo(f.cx);
+    } else {
+      a.focused = action === "expiry" || action === "settle";
+      f.label("A", "snoozed", action === "expiry" ? "500" : "5000"); f.render();
+      if (action === "pin") f.event("pin-A", "on_click");
+      if (action === "settle") f.settle();
+    }
+    f.render();
+    assert.equal(f.mod.changed.A.returned, undefined, action);
+    assert.equal(f.mod.pending.snoozed.A ?? "", "");
+    if (action === "pin") assert.deepEqual(f.pins, ["A"]);
+  }
+});
+
+test("compact lines, accessible Pin and optional context on all three variants", () => {
+  const f = fixture();
+  f.add("C"); f.add("W", "working"); f.add("I", "idle"); f.add("S", "idle");
+  f.label("S", "settled", "5:0"); f.mod.workOpen = f.mod.idleOpen = f.mod.open = true;
+  f.state["t3.focus"] = "on"; f.render();
+  assert.equal(f.context.resolveAgentContext({}, {}), null);
+  const ids = ["card-C", "card-W", "card-I", "slim-S"];
+  for (const id of ids) assert.ok(!texts(find(f.tree, id)).includes("Reviewing"));
+  f.context.resolveAgentContext = (term, space) => ({ label: "Reviewing", tone: "accent", accessibilityLabel: term.address + space.name });
+  f.mod.fs.keyboard = true;
+  f.mod.fs.handles.set("card-I", { focus() {}, is_focused: () => true }); f.render();
+  for (const id of ids) {
+    const row = find(f.tree, id);
+    assert.deepEqual(holding(row, "Reviewing").style.accessibility_label, [id.at(-1) + "One"]);
+  }
+  assert.ok(kit.walk(find(f.tree, "card-W")).some(n => n.kind.endsWith("circle-dashed.svg")));
+  for (const id of ["W", "I"]) assert.deepEqual(find(f.tree, "card-" + id).style.h, [36]);
+  assert.deepEqual(find(f.tree, "pin-I").style.tab_index, [0]);
+  assert.deepEqual(find(f.tree, "pin-I").style.accessibility_label, ["Pin agent"]);
+  f.event("pin-I", "on_mouse_down:left"); f.event("pin-I", "on_click"); f.render();
+  assert.deepEqual(f.pins, ["I"]);
+  assert.ok(find(f.tree, "unpin-I")); assert.ok(!f.mod.drag); assert.deepEqual(f.calls, []);
+  f.pins.push("C"); f.mod.undo(f.cx);
+  assert.deepEqual(f.pins, ["C"]);
+  assert.ok(f.labelled.includes("label I herdr.pinned="));
+});
+
+const afterLabels = () => new Promise(setImmediate);
+
+test("per-machine startup import, external changes, echoes and restart after unpin", async () => {
+  const f = fixture(); f.render();
+  f.add("A"); f.label("A", "herdr.pinned", "1"); f.render();
+  f.add("B"); f.label("B", "herdr.pinned", "1");
+  f.add("m/C"); f.label("m/C", "herdr.pinned", "1"); f.render(); f.render();
+  assert.deepEqual(f.pins, ["A", "m/C"]);
+  assert.deepEqual(f.labelled, ["label B herdr.pinned="]);
+  f.label("B", "herdr.pinned", ""); await afterLabels(); f.render();
+  f.pins = ["m/C", "B"]; f.render(); f.render(); await afterLabels(); f.render();
+  assert.deepEqual(f.labelled.slice(1), ["label A herdr.pinned=", "label B herdr.pinned=1"]);
+  f.label("A", "herdr.pinned", ""); f.label("B", "herdr.pinned", "1"); f.render();
+  const g = restartRadar(f);
+  assert.deepEqual(g.pins, ["m/C", "B"]); assert.deepEqual(g.labelled, []);
+});
+
+test("pruning an ended pin writes shared state once and never touches labels", async () => {
+  const f = fixture(); f.add("A"); f.pins = ["A"]; f.terms[0].state = "exited"; f.rows = [];
+  f.render(); f.render(); await afterLabels(); f.render();
+  assert.deepEqual(f.pins, []); assert.deepEqual(f.notifications, []); assert.deepEqual(f.labelled, []);
+  assert.equal(f.writes.filter(k => k === "t3.pins").length, 1);
+});
+
+test("automatic refusal backs off, explicit pin, unpin and Undo retry immediately", async () => {
+  const f = fixture(); f.add("A"); f.render();
+  let refuse = true;
+  f.context.hc = async args => { f.labelled.push(args[2]); return { code: refuse ? 1 : 0 }; };
+  f.pins = ["A"]; f.render(); await afterLabels();
+  assert.deepEqual(f.pins, []);
+  f.pins = ["A"]; f.render(2000); assert.equal(f.labelled.length, 1);
+  f.pins = []; f.mod.hovered = "A"; f.render(); f.event("pin-A", "on_click"); await afterLabels();
+  assert.deepEqual(f.pins, []); assert.equal(f.labelled.length, 2);
+  f.pins = ["A"]; f.label("A", "herdr.pinned", "1"); f.render();
+  f.event("unpin-A", "on_click"); await afterLabels(); assert.deepEqual(f.pins, ["A"]);
+  assert.equal(f.labelled.length, 3);
+  refuse = false;
+  f.event("unpin-A", "on_click"); await afterLabels();
+  f.render(); refuse = true;
+  f.label("A", "herdr.pinned", ""); f.render();
+  f.label("A", "herdr.pinned", "1"); f.render(); await afterLabels();
+  refuse = false; f.mod.undo(f.cx); await afterLabels();
+  assert.deepEqual(f.pins, ["A"]); assert.equal(f.labelled.length, 6);
+  assert.deepEqual(f.notifications, []);
+});
+
+test("a late failed pin cannot replace an external choice or a newer Undo", async () => {
+  const f = fixture(); f.add("A"); f.add("B"); f.mod.hovered = "A"; f.render();
+  const replies = [];
+  f.context.hc = args => new Promise(resolve => { f.labelled.push(args[2]); replies.push(resolve); });
+  f.event("pin-A", "on_click"); f.render(); f.pins.push("B"); f.mod.undo(f.cx);
+  replies[1]({ code: 0 }); replies[0]({ code: 1 }); await afterLabels();
+  assert.deepEqual(f.pins, ["B"]); assert.equal(f.labelled.at(-1), "herdr.pinned=");
+  replies[2]({ code: 0 }); await afterLabels();
+  f.render(); assert.deepEqual(f.pins, ["B"]);
+});
+
+test("drag matrix rejects invalid moves, reorders without writes and unpins blocked pins", () => {
+  const f = fixture(); f.add("A", "blocked"); f.add("B"); f.add("C"); f.add("D", "idle"); f.add("W", "working");
+  f.mod.workOpen = f.mod.idleOpen = true;
+  f.pins = ["B", "C", "A"];
+  for (const p of f.pins) f.label(p, "herdr.pinned", "1");
+  f.render();
+  for (const [from, to] of [["A", "settled"], ["B", "working"], ["C", "snoozed"], ["D", "done"], ["W", "pinned"]])
+    radarDrop(f, from, to);
+  assert.deepEqual(f.pins, ["B", "C", "A"]); assert.deepEqual(f.labelled, []);
+  radarDrop(f, "C", "pinned", "B"); assert.deepEqual(f.pins, ["C", "B", "A"]);
+  assert.deepEqual(f.labelled, []);
+  radarDrop(f, "A", "needsYou"); assert.deepEqual(f.pins, ["C", "B"]);
+  radarDrop(f, "D", "pinned"); assert.deepEqual(f.pins, ["C", "B", "D"]);
+  assert.deepEqual(f.labelled, ["label A herdr.pinned=", "label D herdr.pinned=1"]);
+});
+
+test("pin refusal after terminal exit cannot resurrect it, and Undo respects a later re-pin", async () => {
+  const f = fixture(); f.add("A"); f.mod.hovered = "A"; f.render();
+  f.event("pin-A", "on_click"); f.render();
+  f.pins = []; f.render(); f.pins = ["A"]; f.render();
+  f.mod.undo(f.cx); assert.deepEqual(f.pins, ["A"]);
+  await afterLabels();
+  let refuse;
+  f.context.hc = () => new Promise(resolve => { refuse = resolve; });
+  f.event("unpin-A", "on_click"); f.rows = []; f.terms[0].state = "exited";
+  f.render(); refuse({ code: 1 }); await afterLabels(); f.render();
+  assert.deepEqual(f.pins, []); assert.deepEqual(f.notifications, []);
+});
+
+test("reconciliation retries after a minute without importing late labels", async () => {
+  const f = fixture(); f.add("A"); f.render();
+  f.context.hc = async args => { f.labelled.push(args[2]); return { code: 1 }; };
+  f.label("A", "herdr.pinned", "1");
+  f.render(); await afterLabels(); f.render(60999);
+  assert.deepEqual(f.labelled, ["herdr.pinned="]);
+  f.render(61000); await afterLabels();
+  assert.deepEqual(f.labelled, ["herdr.pinned=", "herdr.pinned="]);
+  assert.deepEqual(f.pins, []); assert.deepEqual(f.notifications, []);
+});
+
+test("snoozed pins wake intact and settled rows return across all three drop targets", () => {
+  for (const section of ["needsYou", "done", "idle"]) {
+    const f = fixture(); f.add("A", "idle"); f.add("B", "idle");
+    f.pins = ["A"]; f.label("A", "herdr.pinned", "1"); f.label("A", "snoozed", "5000");
+    f.label("B", "settled", "10:0"); f.mod.napOpen = f.mod.open = true; f.render();
+    radarDrop(f, "A", section); radarDrop(f, "B", section);
+    assert.deepEqual(f.pins, ["A"]);
+    assert.deepEqual(f.labelled, ["label A snoozed=", "label B settled="]);
+    assert.equal(f.mod.changed.A.returned, undefined);
+    assert.equal(f.mod.changed.B.returned, true);
+    assert.deepEqual(cards(f.tree), ["A", "B"]);
+  }
+});
+
+for (const via of ["button", "drag"]) {
+  test(`Wake by ${via} preserves the working clock`, () => {
+    const f = fixture(), a = f.add("A", "idle");
+    f.render(1000);
+    a.status = "working"; f.render(2000);
+    f.mod.napOpen = true; f.mod.hovered = "A";
+    f.label("A", "snoozed", "90000"); f.render(22000);
+    const { at, start } = f.mod.changed.A;
+    if (via === "drag") radarDrop(f, "A", "done");
+    else f.event("wake-A", "on_click");
+    f.label("A", "snoozed", ""); f.render(22500);
+    assert.equal(f.mod.changed.A.returned, true);
+    assert.equal(f.mod.changed.A.at, at);
+    assert.equal(f.mod.changed.A.start, start);
+    assert.ok(texts(find(f.tree, "state-A")).includes("20s"));
+  });
+}
+
+for (const [flag, refused] of [["returned", false], ["unseen", false], ["returned", true]]) {
+  test(`${refused ? "refused Settle" : "Settle Undo"} restores ${flag} idle rows to Done`, async () => {
+    const f = fixture(); f.add("A", "idle"); f.render();
+    if (flag === "returned") f.state["t3-tabs.unsettled"] = { A: 123 };
+    else f.terms[0].turn++;
+    f.mod.hovered = "A"; f.render(1200);
+    assert.equal(f.mod.changed.A[flag], true);
+    if (refused) f.context.hc = async () => ({ code: 1, stderr: "write denied" });
+    f.event("settle-A", "on_click"); f.render(1300);
+    assert.equal(f.mod.changed.A[flag], undefined);
+    f.flush(); await new Promise(setImmediate);
+    if (!refused) f.mod.undo(f.cx);
+    f.render(1400);
+    assert.equal(f.mod.idleOpen, false);
+    assert.deepEqual(f.active(), ["A"]);
+    assert.equal(JSON.parse(f.data.get("changes")).A[flag], true);
+  });
+}
+
+test("undoing a pin from Settled leaves an idle agent in Idle", () => {
+  const f = fixture(); f.add("A", "idle"); f.label("A", "settled", "10:0");
+  f.mod.open = true; f.render();
+  const at = f.mod.changed.A.at;
+  radarDrop(f, "A", "pinned");
+  assert.deepEqual(f.pins, ["A"]);
+  f.label("A", "settled", ""); f.mod.undo(f.cx); f.render();
+  assert.deepEqual(f.pins, []);
+  assert.equal(f.mod.changed.A.at, at);
+  assert.deepEqual(cards(f.tree), []);
+  f.mod.idleOpen = true; f.render();
+  assert.deepEqual(cards(f.tree), ["A"]);
+});
+
+test("Settle Undo respects a visit, new work or a later Settle", () => {
+  for (const action of ["visit", "work", "settle"]) {
+    const f = fixture(), a = f.add("A", "idle"); f.render();
+    f.state["t3-tabs.unsettled"] = { A: 123 };
+    f.mod.hovered = "A"; f.render(1200);
+    f.event("settle-A", "on_click"); f.label("A", "settled", "1200:0"); f.render(1300);
+    if (action === "visit") a.focused = true;
+    if (action === "work") a.status = "working";
+    if (action === "settle") f.label("A", "settled", "1400:0");
+    f.render(1400);
+    a.focused = false; a.status = "idle"; f.render(1500);
+    f.mod.undo(f.cx);
+    assert.equal(f.mod.changed.A.returned, undefined, action);
+  }
+});
+
+test("Settle Undo keeps a deferred return until the current visit ends", () => {
+  const f = fixture(), a = f.add("A", "idle"); a.focused = true;
+  f.label("A", "snoozed", "9000"); f.mod.hovered = "A"; f.render();
+  f.event("wake-A", "on_click"); f.label("A", "snoozed", ""); f.render(1100);
+  f.settle(); f.render(1200);
+  assert.equal(f.mod.changed.A.defer, undefined);
+  f.mod.undo(f.cx); f.render(1300);
+  assert.equal(JSON.parse(f.data.get("changes")).A.defer, true);
+  assert.deepEqual(f.active(), ["A"]);
+  a.focused = false; f.render(1400);
+  assert.deepEqual(cards(f.tree), []);
 });

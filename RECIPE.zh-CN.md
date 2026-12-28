@@ -2,7 +2,19 @@
 
 > 中文译本。给 agent 构建用的正本是 [RECIPE.md](RECIPE.md)，两者不一致时以英文为准。
 
-Herdr App 的一个侧栏：只把仍需要你关注的 agent 以卡片放在眼前，最新动态排最前。处理完的 agent 由你手动 Settle，沉入底部安静的折叠列表；有新工作就自动回来。参照 [T3 Code](https://github.com/pingdotgg/t3code) 的 Settle 侧栏。
+Delivery Radar 是 Herdr App 的侧栏，设计参考了 [T3 Code](https://github.com/pingdotgg/t3code) 的 Settle 侧栏。
+
+## 查看收件箱
+
+**Needs You（需要你处理）** 排在最前。等待处理、终端报错或下级 agent 受阻的 agent 都在这里，等待最久的排在最前，等待时间相同时按地址排序。每个 agent 只出现一次。即使正在稍后提醒或仍有旧的 Settle 标签，受阻的置顶 agent 也会显示在这里，并保留置顶标记。
+
+接下来是按共享顺序排列的 **Pinned（置顶）**，然后是 **Done（已完成）**，最近的回复、未读的完成消息和刚返回的 agent 排在前面。这三个区域始终展开。**Working（工作中）**、**Idle（空闲）**、**Snoozed（稍后提醒）** 和 **Settled（已收纳）** 显示数量，默认折叠，各自记住开合状态。Working 和 Idle 使用淡色单行。即使折叠，当前聚焦的行仍然可见。搜索和 `agent.next` 都包括所选空间中折叠的 agent。
+
+悬停或用键盘选择 **Pin（置顶）** 或 **Unpin（取消置顶）**，不会打开 agent。在 Pinned 内拖动可以排序。置顶会唤醒 agent。Snooze 保留置顶，唤醒后回到 Pinned。Settle 会取消置顶并结束 Snooze。Undo 恢复原有置顶位置，同时保留后来置顶的 agent。
+
+到期时显示 **Woke**。通过按钮、划选或拖动主动唤醒未置顶的 agent，或执行 Un-settle 后，即使 Idle 折叠，该 agent 也会回到 Done。重新加载后仍会保留，直到查看、再次收纳或开始新工作。如果操作时已在查看该 agent，则在焦点离开、开始新工作或再次收纳时清除返回标记。
+
+共享列表 `t3.pins` 决定置顶成员和顺序。运行中的终端使用 `herdr.pinned=1` 保存置顶状态。启动后，每台机器的终端首次出现时，只导入一次遗漏的置顶项。之后共享列表的变更会同步到标签。置顶标签写入被拒绝时静默回滚。
 
 ![Delivery Radar](preview.png)
 
@@ -28,7 +40,7 @@ Delivery Radar 基于 [JinJieBeWater/herdr-t3-inbox](https://github.com/JinJieBe
 
 ## 注意
 
-- `hc label` 写入的标签大约 0.65 秒后才出现在 `terminals()`。先把新值记为待定，让行立即移动；写入失败就撤回，并发一条错误 `notify`。慢速远程下，同一个标签的多次写入可能以任意顺序落地：有不止一次在途时保留最后一次意图，全部返回后若标签不符就再写一次。
+- `hc label` 写入的 Settle 或 Snooze 标签大约 0.65 秒后才出现在 `terminals()`。先把新值记为待定，让行立即移动；写入失败就撤回，并发一条错误 `notify`。慢速远程下，同一个标签的多次写入可能以任意顺序落地：有不止一次在途时保留最后一次意图，全部返回后若标签不符就再写一次。
 - `terminals()[].status_ms` 只是 App 启动时的值，仅在 mod 自己看到变化前兜底。
 - 记录变化时间时把 `done` 和 `idle` 视为同一状态：查看一个 done 的 agent 会让它变 idle，而查看不算新动态。
 - 没有窗格的子 agent 不在 `agents()` 里，要沿 `terminals()` 的 `parent` 找。
@@ -46,7 +58,7 @@ Delivery Radar 基于 [JinJieBeWater/herdr-t3-inbox](https://github.com/JinJieBe
 - 这次 Settle 显示 `Settled 1 agent, Undo` 5 秒；Undo 恢复原样。
 - 把工作中的 agent Snooze 1 小时后，它进入 Snoozed；出现权限请求时显示 Needs you，答复后再次隐藏。到点后标 `Woke` 醒来。
 - 悬停卡片时，详情在旁边淡入；移到下一张卡片时，立即显示它的详情。
-- 给这个 agent 发新提示，它回到卡片区，标签被删掉。
-- 悬停已 Settle 的行，点箭头，它回到卡片最上方。
+- 给这个 agent 发新提示，它进入 Working，收纳标签被清除。
+- 悬停已 Settle 的行，点箭头，它回到 Done。
 - 已 Settle 超过 10 个时，展开的收纳区显示 10 个和 `Show N more`。
-- `agent.next` 按卡片显示顺序依次切换。
+- `agent.next` 按区域顺序遍历所选空间中的所有 agent，包括折叠的行。

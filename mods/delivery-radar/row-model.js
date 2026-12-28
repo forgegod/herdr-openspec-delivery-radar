@@ -17,8 +17,10 @@ const BUSY = new Set(["working", "blocked"]);
 // The last word when times tie, so the order doesn't follow the order the data came in.
 const byAddress = (x, y) => x.address.localeCompare(y.address);
 const byRecent = (x, y) => y.since - x.since || byAddress(x, y);
-// The cards: one waiting on the person first, however long it has waited; the rest by when each came back.
-export const byCard = (x, y) => Number(y.blocked) - Number(x.blocked) || byRecent(x, y);
+/** @returns {null | {label: string, tone?: string, accessibilityLabel?: string}} */
+export function resolveAgentContext(terminal, space) {
+  return null;
+}
 
 // Takes each agent's state as working, blocked or idle (done counts as idle: looking at it isn't news).
 // A run's place in Working is when it started, as T3's: a pause for the person, or a stop that goes on within the grace, is the
@@ -50,6 +52,25 @@ export function trackInboxRows(previous, list, all, now) {
       : grace ? { s, at: when, turn, start: was.at } // Stopped: the grace begins.
       : was.start != null && was.s === "idle" ? { ...was, turn } // The turn's end arriving within it.
       : { s, at: when, turn };
+    dirty = true;
+  }
+  // Keep news across state/time updates and reloads. A return made while already
+  // viewing the row lasts through this visit, including the frame that made it.
+  for (const { address, s, turn, returned, viewing, settled } of list) {
+    const old = previous[address], mark = changes[address];
+    const reset = settled || (s === "working" && old?.s !== "working");
+    const defer = returned ? viewing : old?.defer;
+    const back = !reset && (returned || (old?.returned && Boolean(defer) === Boolean(viewing)));
+    const finished = old && s === "idle" && (old.s === "working" || turn > old.turn);
+    const unseen = !reset && !viewing && (finished || old?.unseen);
+    if (!!mark.returned === !!back && !!mark.unseen === !!unseen && !!mark.defer === !!(back && defer)) continue;
+    const next = changes[address] = { ...mark };
+    delete next.returned;
+    delete next.defer;
+    delete next.unseen;
+    if (back) next.returned = true;
+    if (back && defer) next.defer = true;
+    if (unseen) next.unseen = true;
     dirty = true;
   }
   if (!dirty) return { changes, waits, dirty };
@@ -99,7 +120,7 @@ export function inboxFields({ every, all, term, pending, changed, now, inView })
   // When a snooze ends (0: none). Past it, the label stays as "woke, not looked at yet".
   const napUntil = (a) => Number(pending.snoozed[a.address] ?? term.get(a.address)?.labels?.snoozed) || 0;
   // Out of sight until then, unless it needs the person.
-  const hidden = (a) => !settledAt(a) && napUntil(a) > now && state(a) !== "blocked";
+  const hidden = (a) => napUntil(a) > now && state(a) !== "blocked";
   const woke = (a) => napUntil(a) > 0 && napUntil(a) <= now;
   const mark = (a) => changed[a.address];
   // Seen changing, then; before that, the core's time of its last change. terminals() only has that as of
@@ -120,21 +141,32 @@ export function inboxFields({ every, all, term, pending, changed, now, inView })
 
 // Plain row facts in; ordered sections, visible pages and the next wake out. No storage, commands or timers.
 /** @returns {any} */
-export function inboxSections(every, { scope, pins, workOpen, napOpen, open, limit }) {
-  const list = scope.length ? every.filter((x) => scope.includes(x.a.space)) : every;
-  const pinned = pins.map((p) => list.find((x) => x.address === p)).filter((x) => x && !x.hidden);
-  const rest = list.filter((x) => !pins.includes(x.address));
-  // Active as byCard; Working by when its run started.
-  const out = rest.filter((x) => !x.settledAt && !x.hidden && !x.working).sort(byCard);
-  const work = rest.filter((x) => !x.settledAt && !x.hidden && x.working).sort((x, y) => y.begun - x.begun || byAddress(x, y));
-  // Soonest back first; pinned ones too: they wake back to their pin.
-  const nap = list.filter((x) => x.hidden).sort((x, y) => x.napUntil - y.napUntil || byAddress(x, y));
-  const put = rest.filter((x) => x.settledAt).sort((x, y) => y.settledAt[0] - x.settledAt[0] || byAddress(x, y));
-  // Shelves fold by default on this screen; the one in view stays out even folded or past the page, so it's never lost.
-  const busyRows = workOpen ? work : work.filter((x) => x.viewing);
-  const napRows = napOpen ? nap : nap.filter((x) => x.viewing);
-  const page = open ? put.slice(0, limit) : [];
-  const rows = [...page, ...put.filter((x) => x.viewing && !page.includes(x))];
-  const next = Math.min(Infinity, ...every.filter((x) => x.hidden).map((x) => x.napUntil));
-  return { next, ...Object.fromEntries(Object.entries({ list, pinned, out, work, nap, put, busyRows, napRows, rows }).map(([key, xs]) => [key, xs.map((x) => x.a)])) };
+export function inboxSections(every, { scope, pins, workOpen, idleOpen, napOpen, open, limit }) {
+  const groups = { needsYou: [], pinned: [], done: [], working: [], idle: [], snoozed: [], settled: [] };
+  const homes = new Map(), list = [];
+  for (const x of every) {
+    if (homes.has(x.address) || (scope.length && !scope.includes(x.a.space))) continue;
+    const home = x.blocked ? "needsYou" : x.hidden ? "snoozed" : pins.includes(x.address) ? "pinned"
+      : x.settledAt ? "settled" : x.done ? "done" : x.working ? "working" : "idle";
+    homes.set(x.address, home);
+    groups[home].push(x);
+    list.push(x.a);
+  }
+  groups.needsYou.sort((x, y) => x.since - y.since || byAddress(x, y));
+  groups.pinned.sort((x, y) => pins.indexOf(x.address) - pins.indexOf(y.address));
+  groups.done.sort(byRecent);
+  groups.working.sort((x, y) => y.begun - x.begun || byAddress(x, y));
+  groups.idle.sort(byRecent);
+  groups.snoozed.sort((x, y) => x.napUntil - y.napUntil || byAddress(x, y));
+  groups.settled.sort((x, y) => y.settledAt[0] - x.settledAt[0] || byAddress(x, y));
+  const agentsOf = (xs) => xs.map(x => x.a);
+  const visible = (xs, expanded, count = Infinity) => agentsOf(xs.filter((x, i) => x.viewing || (expanded && i < count)));
+  const cards = agentsOf([...groups.needsYou, ...groups.pinned, ...groups.done]);
+  const busyRows = visible(groups.working, workOpen), idleRows = visible(groups.idle, idleOpen);
+  const next = Math.min(Infinity, ...every.filter(x => x.hidden).map(x => x.napUntil));
+  return { next, list, cards, ordered: agentsOf(Object.values(groups).flat()), sectionOf: a => homes.get(a.address),
+    needsYou: agentsOf(groups.needsYou), pinned: agentsOf(groups.pinned), done: agentsOf(groups.done),
+    work: agentsOf(groups.working), idle: agentsOf(groups.idle), nap: agentsOf(groups.snoozed), put: agentsOf(groups.settled),
+    busyRows, idleRows, napRows: visible(groups.snoozed, napOpen), rows: visible(groups.settled, open, limit),
+    leading: [...cards, ...busyRows, ...idleRows] };
 }

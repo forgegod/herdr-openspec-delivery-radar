@@ -1,6 +1,18 @@
 # Delivery Radar
 
-A sidebar for Herdr App that keeps only the agents still asking for your attention in sight, as cards, newest news first. Agents you are done with are settled by hand and sink into a quiet, folded list at the bottom; any new work brings them back. Modeled on the Settle sidebar of [T3 Code](https://github.com/pingdotgg/t3code).
+Delivery Radar is a Herdr App sidebar modeled on the Settle sidebar of [T3 Code](https://github.com/pingdotgg/t3code).
+
+## Reading the inbox
+
+**Needs You** comes first. Blocked agents, terminal failures and agents with blocked descendants appear here, longest wait first, with ties sorted by address. Each agent appears once. A blocked pin keeps its pin badge here, even with an active snooze or a stale settlement label.
+
+**Pinned** follows in shared pin order, then **Done** with recent replies, unseen completions and returns first. All three sections stay expanded. **Working**, **Idle**, **Snoozed** and **Settled** show counts and start folded. Each remembers its toggle. Working and Idle use muted single lines. The focused row stays visible even in a folded shelf. Search and `agent.next` include folded agents within the selected spaces.
+
+Hover or use the keyboard to **Pin** or **Unpin** without opening the agent. Drag within Pinned to reorder. Pinning wakes a snoozed agent. Snoozing keeps its pin, and waking it returns it to Pinned. Settle removes the pin and ends the snooze. Undo restores the previous pin position alongside newer pins.
+
+An expired snooze shows **Woke**. Explicit Wake (button, sweep or drag) on an unpinned agent and Un-settle bring the agent to Done even with Idle folded. The return survives reload until viewed, settled again or given new work. If the agent was already in view, the return lasts until focus leaves or new work or settlement clears it.
+
+The shared list `t3.pins` controls pin membership and order. Live terminals persist `herdr.pinned=1`. On startup, each machine contributes missing pins once, when its terminals first appear. Later shared changes update the labels. Refused pin writes roll back quietly.
 
 ![Delivery Radar](preview.png)
 
@@ -26,7 +38,7 @@ To update, back up local edits and replace `mods/delivery-radar/`. When migratin
 
 ## Watch out
 
-- A label written with `hc label` takes about 0.65s to come back in `terminals()`. Keep the new value as pending so the row moves at once; drop it on failure and show an error `notify`. On a slow remote, writes to one label can land in any order: while more than one is out, keep the last intent and, once all have answered, write it again if the label says otherwise.
+- A Settle or Snooze label written with `hc label` takes about 0.65s to come back in `terminals()`. Keep the new value as pending so the row moves at once; drop it on failure and show an error `notify`. On a slow remote, writes to one label can land in any order: while more than one is out, keep the last intent and, once all have answered, write it again if the label says otherwise.
 - `terminals()[].status_ms` is only as of the app's start; it is a fallback until the mod sees a change itself.
 - Treat `done` and `idle` as one when tracking change times: looking at a done agent turns it idle, and looking is not news.
 - Sub-agents without a pane aren't in `agents()`; walk `terminals()` by `parent` for them.
@@ -44,7 +56,7 @@ To update, back up local edits and replace `mods/delivery-radar/`. When migratin
 - That Settle shows `Settled 1 agent, Undo` for 5s; Undo puts it back as it was.
 - Snoozing a working agent for 1 hour moves it to Snoozed; a permission prompt shows it as Needs you, and answering it hides it again. Due, it wakes marked `Woke`.
 - Hovering a card fades its details in beside it; moving to the next card shows that one's at once.
-- Sending that agent a new prompt brings it back to the cards and removes the label.
-- Hovering a settled row and clicking the arrow puts it on top of the cards.
+- Sending that agent a new prompt moves it to Working and clears its settlement label.
+- Hovering a settled row and clicking the arrow returns it to Done.
 - With 11+ settled agents, the open shelf shows 10 and `Show N more`.
-- `agent.next` walks the cards in their shown order.
+- `agent.next` walks all scoped agents in section order, including folded rows.
