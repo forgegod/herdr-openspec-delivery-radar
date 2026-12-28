@@ -3716,6 +3716,8 @@ test("delivery distinguishes a missing CLI from failures inside the CLI", async 
     [Object.assign(Error("launch failed"), { code: "ENOENT" }), missing],
     [Error("spawn custom-tool ENOENT"), missing],
     [Error('Failed to start "/my tools/wiki": No such file or directory'), missing, "/my tools/wiki"],
+    [Error('Failed to start "delivery-wiki": program not found'), missing, "delivery-wiki"],
+    [Error("Failed to start delivery-wiki: The system cannot find the file specified"), missing, "delivery-wiki"],
     [Error("spawn other-tool ENOENT"), "spawn other-tool ENOENT"],
     [{ code: 1, stderr: "Cannot find module config" }, "Cannot find module config"],
     [{ code: 1, stderr: "spawn custom-tool ENOENT" }, "spawn custom-tool ENOENT"],

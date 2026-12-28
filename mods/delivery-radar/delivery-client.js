@@ -37,7 +37,7 @@ const missingCli = "CLI not found · Check CLI path in Settings";
 
 function deliveryLaunchError(error, command) {
   const message = String(error?.message ?? error);
-  const launch = /^(?:failed to )?(?:spawn|start)\s+["'`]?(.+?)["'`]?(?::?\s+(?:ENOENT|not found|no such file|cannot find|not installed)\b)/i;
+  const launch = /^(?:failed to )?(?:spawn|start)\s+["'`]?(.+?)["'`]?(?::?\s+(?:ENOENT|(?:program\s+)?not found|no such file|(?:the system\s+)?cannot find|not installed)\b)/i;
   return error?.code === "ENOENT" || launch.exec(message)?.[1] === command ? missingCli : message;
 }
 
