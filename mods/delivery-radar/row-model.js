@@ -20,8 +20,9 @@ const byAddress = (x, y) => x.address.localeCompare(y.address);
 const byRecent = (x, y) => y.since - x.since || byAddress(x, y);
 /** @returns {null | {label: string, tone?: string, accessibilityLabel?: string}} */
 export function resolveAgentContext(terminal, space, links) {
-  if (!terminal || (space?.machine !== undefined && space.machine !== terminal.machine)) return null;
-  return deliveryPill(links?.get(terminal.address));
+  const link = terminal && links?.get(terminal.address);
+  if (!link || (space?.machine ?? null) !== link.machine) return null;
+  return deliveryPill(link);
 }
 
 // Takes each agent's state as working, blocked or idle (done counts as idle: looking at it isn't news).

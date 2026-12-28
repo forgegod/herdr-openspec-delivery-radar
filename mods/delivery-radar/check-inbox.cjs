@@ -3679,3 +3679,81 @@ test("delivery starts from saved roots, avoids empty snapshots and stops when ro
   assert.equal(calls.length, 2);
   assert.equal(f.mod.delivery.hosts.get(null).snapshot, null);
 });
+
+test("delivery settings hold keyboard mode only while an open input has focus", () => {
+  const f = fixture();
+  f.render();
+  for (const close of ["settings", "save"]) {
+    f.event("delivery-local-settings", "on_click"); f.render();
+    const editor = f.mod.delivery.hosts.get(null).editor;
+    for (const key of ["root", "filter", "maxDepth", "cliPath"]) {
+      editor[key].heard.focus({}, f.cx);
+      assert.ok(f.mod.fs.hold());
+      editor[key].heard.blur({}, f.cx);
+      assert.ok(!f.mod.fs.hold());
+    }
+    editor.root.heard.focus({}, f.cx);
+    f.event("delivery-local-" + close, "on_click"); f.render();
+    assert.ok(!f.mod.fs.hold());
+  }
+});
+
+test("delivery keeps local discovery ready even with an unavailable local layout", async () => {
+  const calls = [];
+  const f = fixture({
+    machines: () => [{ name: null, layout: "unavailable" }],
+    exec: async (_, args, options) => { calls.push([options.on, args[1]]); return fleetResult(fleetData()); },
+  });
+  f.mod.delivery.configure(null, { roots: ["/root"] }, f.cx);
+  await finishFleet(f);
+  assert.deepEqual(calls, [[null, "--root"]]);
+});
+
+test("delivery distinguishes a missing CLI from failures inside the CLI", async () => {
+  const missing = "CLI not found · Check CLI path in Settings";
+  for (const [result, expected, cliPath = "custom-tool"] of [
+    [{ code: 127 }, missing],
+    [Object.assign(Error("launch failed"), { code: "ENOENT" }), missing],
+    [Error("spawn custom-tool ENOENT"), missing],
+    [Error('Failed to start "/my tools/wiki": No such file or directory'), missing, "/my tools/wiki"],
+    [Error("spawn other-tool ENOENT"), "spawn other-tool ENOENT"],
+    [{ code: 1, stderr: "Cannot find module config" }, "Cannot find module config"],
+    [{ code: 1, stderr: "spawn custom-tool ENOENT" }, "spawn custom-tool ENOENT"],
+  ]) {
+    const f = fixture({ exec: async () => { if (result instanceof Error) throw result; return result; } });
+    f.mod.delivery.configure(null, { roots: ["/root"], cliPath }, f.cx);
+    await finishFleet(f);
+    assert.equal(f.mod.delivery.hosts.get(null).error, expected);
+  }
+});
+
+test("delivery folds Windows drive and UNC paths but respects POSIX case", () => {
+  const { deliveryMatch } = fixture().context, { wikis } = fleetData();
+  const match = (vault, cwd) => deliveryMatch({ machine: null, cwd, labels: { role: "driver" } },
+    {}, null, [{ ...wikis[0], vault }]);
+  assert.equal(match("c:\\Work\\vault", "C:\\work\\Vault\\Projects\\FOO").project, "foo");
+  assert.equal(match("\\\\Server\\Share", "//server/share/projects/foo").project, "foo");
+  assert.equal(match("/tmp/Vault", "/tmp/vault/projects/foo"), null);
+});
+
+test("delivery infers hosts for local cards, space and Supervisor focus, and remote addresses", () => {
+  const spaces = [{ id: "s1", name: "One", tabs: [] }];
+  const f = fixture({ spaces: () => spaces });
+  for (const host of [null, "KVM"]) f.mod.delivery.hosts.get(host).snapshot = { ...fleetData(), received_at_ms: f.now };
+  f.add("A");
+  Object.assign(f.terms[0], { cwd: "/vault/projects/foo", labels: { role: "driver" } });
+  const row = "delivery-local-wiki-0-project-1";
+  f.render();
+  assert.ok(holding(find(f.tree, "card-A"), "foo"));
+  f.event(row, "on_click");
+  assert.deepEqual(kit.plain(f.calls.pop()), ["space.select", { id: "s1" }]);
+  f.terms[0].labels.role = "supervisor";
+  f.render(); f.event(row, "on_click");
+  assert.deepEqual(kit.plain(f.calls.pop()), ["agent.focus", { terminal: "A" }]);
+
+  const terminal = { ...f.terms[0], address: "KVM/t1" };
+  const links = f.context.deliveryLinks(f.mod.delivery.hosts, { all: [terminal], every: [], sp: [] });
+  assert.equal(links.get(terminal.address).wiki, f.mod.delivery.hosts.get("KVM").snapshot.wikis[0]);
+  assert.equal(f.context.resolveAgentContext(terminal, { machine: "KVM" }, links).label, "foo");
+  assert.equal(f.context.resolveAgentContext(terminal, spaces[0], links), null);
+});

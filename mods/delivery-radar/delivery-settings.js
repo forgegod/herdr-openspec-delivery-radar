@@ -34,7 +34,13 @@ export function deliveryButton(id, label, click) {
 
 export function deliveryEditor(prefs) {
   const input = value => InputState.new({ value: String(value) });
-  return { ...prefs, root: input(""), filter: input(prefs.filter), maxDepth: input(prefs.maxDepth), cliPath: input(prefs.cliPath) };
+  const editor = { ...prefs, focused: null, root: input(""), filter: input(prefs.filter),
+    maxDepth: input(prefs.maxDepth), cliPath: input(prefs.cliPath) };
+  for (const field of [editor.root, editor.filter, editor.maxDepth, editor.cliPath]) {
+    field.on("focus", () => { editor.focused = field; });
+    field.on("blur", () => { if (editor.focused === field) editor.focused = null; });
+  }
+  return editor;
 }
 
 export function drawDeliverySettings(panel, client, state, id) {
@@ -47,7 +53,7 @@ export function drawDeliverySettings(panel, client, state, id) {
     editor.root.set_value("");
   };
   editor.roots.forEach((root, i) => panel.child(line()
-    .child(div().flex_1().truncate().tooltip(root).child(root))
+    .child(div().flex_1().min_w(0).truncate().tooltip(root).child(root))
     .child(deliveryButton(id + "-remove-" + i, "Remove", (_, cx) => {
       editor.roots = editor.roots.filter(r => r !== root);
       cx.notify();

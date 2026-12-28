@@ -35,7 +35,11 @@ export function deliveryIntake(wiki, diagnostics, projects = wiki.projects) {
 }
 
 // Compare components on the same host only. A matching prefix must end at a separator.
-const deliveryPath = path => (path ?? "").replace(/\\/g, "/").replace(/\/+$/, "");
+function deliveryPath(path, project) {
+  let normalized = (path ?? "").replace(/\\/g, "/").replace(/\/+$/, "");
+  if (project !== undefined) normalized += "/projects/" + project;
+  return /^(?:[A-Za-z]:\/|\/\/)/.test(normalized) ? normalized.toLowerCase() : normalized;
+}
 
 export function deliveryMatch(terminal, space, host, wikis) {
   if (!terminal || terminal.machine !== host || !wikis?.length || (terminal.state && terminal.state !== "live")) return null;
@@ -48,7 +52,7 @@ export function deliveryMatch(terminal, space, host, wikis) {
   const names = [space?.name, tab?.name, tab?.title, terminal.title, terminal.name];
   const candidates = wikis.flatMap(wiki => wiki.projects.map(({ project }) => ({ wiki, project, role })));
   for (const test of [
-    ({ wiki, project }) => (cwd + "/").startsWith(deliveryPath(wiki.vault) + "/projects/" + project + "/"),
+    ({ wiki, project }) => (cwd + "/").startsWith(deliveryPath(wiki.vault, project) + "/"),
     ({ project }) => terminal.labels?.project === project,
     ({ project }) => names.includes(project),
   ]) {
@@ -71,14 +75,18 @@ export function deliveryLinks(hosts, model) {
   const agentsByAddress = new Map(model.every.map(a => [a.address, a]));
   const sharedRoots = new Map();
   for (const terminal of model.all) {
-    const wikis = hosts.get(terminal.machine)?.snapshot?.wikis;
-    if (!wikis || terminal.state !== "live") continue;
+    if (terminal.state !== "live") continue;
     const agent = agentsByAddress.get(terminal.address);
     const space = spacesById.get(terminal.space ?? agent?.space);
-    const match = deliveryMatch({ ...terminal, tab: terminal.tab ?? agent?.tab }, space, terminal.machine, wikis);
+    const machine = terminal.machine !== undefined ? terminal.machine
+      : space?.machine !== undefined ? space.machine
+      : terminal.address.includes("/") ? terminal.address.split("/")[0] : null;
+    const wikis = hosts.get(machine)?.snapshot?.wikis;
+    if (!wikis) continue;
+    const match = deliveryMatch({ ...terminal, machine, tab: terminal.tab ?? agent?.tab }, space, machine, wikis);
     if (!match) continue;
     if (!match.project) sharedRoots.set(match.wiki, (sharedRoots.get(match.wiki) ?? 0) + 1);
-    links.set(terminal.address, { ...match, space, terminal });
+    links.set(terminal.address, { ...match, machine, space, terminal });
   }
   for (const [address, link] of links) if (!link.project && sharedRoots.get(link.wiki) > 1) links.delete(address);
   return links;
@@ -97,8 +105,8 @@ function deliveryFocus(model, state, wiki, project) {
     if (live.length) return live.length === 1 ? () => focusAgent(live[0].terminal.address) : null;
   }
   const unique = state.snapshot.wikis.filter(w => w.projects.some(p => p.project === project)).length === 1;
-  const path = deliveryPath(wiki.vault) + "/projects/" + project;
-  const spaces = model.sp.filter(s => s.machine === state.host && (
+  const path = deliveryPath(wiki.vault, project);
+  const spaces = model.sp.filter(s => (s.machine ?? null) === state.host && (
     matches.some(m => m.space === s) || (unique && s.name === project) || (deliveryPath(s.folder) + "/").startsWith(path + "/")));
   if (spaces.length !== 1) return null;
   return () => { const { id } = spaces[0]; prepareSpace(id); run("space.select", { id }); };

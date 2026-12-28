@@ -33,10 +33,12 @@ function deliveryVisible(parts = sidebarParts(layout()), win = window()) {
   return !rail?.hidden && !stack?.hidden && stack?.active !== "lists";
 }
 
-function deliveryError(error) {
+const missingCli = "CLI not found · Check CLI path in Settings";
+
+function deliveryLaunchError(error, command) {
   const message = String(error?.message ?? error);
-  return /ENOENT|not found|no such file|cannot find|not installed/i.test(message) || error?.code === "ENOENT"
-    ? "CLI not found · Check CLI path in Settings" : message;
+  const launch = /^(?:failed to )?(?:spawn|start)\s+["'`]?(.+?)["'`]?(?::?\s+(?:ENOENT|not found|no such file|cannot find|not installed)\b)/i;
+  return error?.code === "ENOENT" || launch.exec(message)?.[1] === command ? missingCli : message;
 }
 
 export function deliveryClient() {
@@ -59,9 +61,14 @@ export function deliveryClient() {
       try {
         if (!current() || !deliveryVisible() || !state.online) return;
         if (discover) state.discoveryAt = Date.now() + 300_000;
-        const result = await exec(prefs.cliPath, args, { on: host, timeout: discover ? DISCOVERY_TIMEOUT_MS : SNAPSHOT_TIMEOUT_MS });
+        let result;
+        try {
+          result = await exec(prefs.cliPath, args, { on: host, timeout: discover ? DISCOVERY_TIMEOUT_MS : SNAPSHOT_TIMEOUT_MS });
+        } catch (error) {
+          throw new Error(deliveryLaunchError(error, prefs.cliPath));
+        }
         if (!current()) return;
-        if (result.code !== 0) throw new Error(result.code === 127 ? "CLI not found" : result.stderr || "fleet-status failed (" + result.code + ")");
+        if (result.code !== 0) throw new Error(result.code === 127 ? missingCli : result.stderr || "fleet-status failed (" + result.code + ")");
         const data = parseFleet(result.stdout);
         if (discover) state.vaults = data.wikis.map(w => w.vault);
         else {
@@ -73,7 +80,7 @@ export function deliveryClient() {
         state.error = null;
       } catch (error) {
         if (current()) {
-          state.error = deliveryError(error);
+          state.error = String(error?.message ?? error);
           if (discover) state.discoveryAt = Math.min(state.discoveryAt, Date.now() + 60_000);
         }
       } finally {
@@ -92,7 +99,9 @@ export function deliveryClient() {
     if (closed) return;
     const visible = deliveryVisible(parts, win), now = Date.now();
     const available = new Map([[null, true]]);
-    if (!checking()) for (const m of machines()) available.set(m.name, m.layout === "ready");
+    if (!checking()) for (const m of machines()) {
+      if (m.name !== null) available.set(m.name, m.layout === "ready");
+    }
     for (const host of available.keys()) if (!hosts.has(host)) {
       const state = { host, generation: 0 };
       reset(state, loadDelivery(host));
