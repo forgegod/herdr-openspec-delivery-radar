@@ -18,7 +18,7 @@ test("full height board scrolls long fleets and releases its handle", async () =
   const handle = f.mod.boardScroll;
   assert.equal(panel.style.track_scroll[0], handle);
   assert.ok(texts(panel).includes("This computer"));
-  assert.ok(texts(panel).includes("KVM"));
+  assert.ok(texts(panel).includes("Set up KVM"));
   for (const id of ["delivery-local", "delivery-local-wiki-0"]) {
     const chevron = find(panel, id).items.at(-1);
     assert.deepEqual(chevron.style.size, [12]);
@@ -271,14 +271,16 @@ for (const zoom of [1, 1.1]) test("scrolled column with trains, reveal, pin reor
   const children = inboxChildren(f.tree);
   const trains = find(f.tree, "cockpit-trains");
   assert.ok(children.includes(trains));
-  assert.deepEqual(trains.items.map(n => n.style.h[0]), [24, 36, 36, 36, 36]);
-  f.event("cockpit-trains", "on_size_change", { height: 168 * zoom });
-  assert.equal(f.mod.trainsH, 168);
+  assert.deepEqual(trains.items.map(n => n.style.h[0]), [24, 56, 56, 76, 56]);
+  assert.equal(f.mod.trainsH, 268);
+  f.event("cockpit-trains", "on_size_change", { height: 260 * zoom });
+  f.render();
+  assert.equal(f.mod.trainsH, 260);
   const ids = ["card-X", "cockpit-trains", "pinned", "done", "inbox-shelf-start", "working-header",
     "idle-header", "snoozed-header", "settled-header", "active-rest"];
   assert.deepEqual(children.flatMap(n => ids.filter(id => find(n, id))), ids);
   const at = f.mod.motion.at;
-  assert.equal(at.get("P").y, at.get("X").y + at.get("X").h + 168 + 24);
+  assert.equal(at.get("P").y, at.get("X").y + at.get("X").h + 260 + 24);
   assert.equal(at.get("m:working").y, at.get("B").y + at.get("B").h + 8);
   working.focused = true; f.render(); f.render();
   assert.ok(find(inboxChildren(f.tree)[f.reveals.at(-1)], "card-W"));
@@ -314,6 +316,21 @@ for (const zoom of [1, 1.1]) test("scrolled column with trains, reveal, pin reor
   f.event(root, "on_mouse_up:left");
   assert.ok(f.mod.pending.settled.P && f.mod.pending.settled.Q);
   assert.deepEqual(f.pins, []);
+  f.mod.cockpit.trains = "all";
+  projects[0].train.state = "unverified";
+  projects.find(p => p.project === "idle").train.state = "unverified";
+  projects[0].project = "zulu";
+  f.render();
+  assert.deepEqual(find(f.tree, "cockpit-trains").items.map(n => n.style.h[0]), [24, 56, 56, 76, 36, 24]);
+  assert.equal(f.mod.trainsH, 272);
+  projects[1].train = projects[0].train;
+  f.render();
+  assert.equal(f.mod.trainsH, 292);
+  f.mod.cockpit.trains = "off";
+  f.render();
+  assert.equal(f.mod.trainsH, 0);
+  assert.equal(f.mod.trainCount, 0);
+  assert.equal(f.mod.trainsLayout, null);
 });
 
 test("switching away during motion ignores pending animation timers", () => {
