@@ -127,6 +127,43 @@ test("bar controls, refresh eligibility, status values, theme colors and respons
   }
 });
 
+test("keyboard focus survives cockpit clicks and follows disappearing stops to Search", async () => {
+  const f = fixture();
+  f.add("A").focused = true;
+  f.flush(); await f.command("delivery-radar.focus"); f.render();
+  const mode = f.state["t3.focus"];
+  assert.ok(mode);
+  const watch = f.mod.fs.watch;
+  assert.equal(watch.ms, 150);
+  const checkFocus = id => {
+    f.render();
+    for (let i = 0; i < 3; i++) {
+      f.now += 150;
+      assert.equal(watch.cancelled, false);
+      watch.fn(f.cx);
+      f.render();
+    }
+    assert.equal(f.state["t3.focus"], mode);
+    assert.equal(f.context.onStop(f.mod), id);
+    for (const key of ["overview", "delivery", "settings"])
+      assert.deepEqual(find(f.tree, "cockpit-" + key).style.tab_index, [0]);
+  };
+  for (const id of ["cockpit-delivery", "cockpit-settings", "cockpit-overview", "cockpit-setup"]) {
+    f.context.focusStop(f.mod, id);
+    f.event(id, "on_click");
+    checkFocus(id);
+  }
+  f.mod.editing.editor.root.set_value("/roots");
+  f.event("delivery-local-save", "on_click");
+  checkFocus("inbox-search");
+  assert.equal(find(f.tree, "cockpit-setup"), null);
+
+  f.context.focusStop(f.mod, "card-A"); f.tick();
+  await f.command("delivery-radar.delivery");
+  assert.equal(f.mod.fs.last, null);
+  checkFocus("inbox-search");
+});
+
 test("view commands persist validated choices, preserve publication and restore focus and reveal", async () => {
   const f = fixture(), key = "cockpit.preferences";
   const defaults = { view: "overview", trains: "active", sort: "attention", cadence: "standard" };

@@ -6,8 +6,18 @@ import { stop } from "./focus.js";
 import { intakeFields } from "./delivery-client.js";
 import { openSettings } from "./delivery-settings.js";
 
+const showStrip = view => !(view.height < 240);
+const configuredHosts = view => [...view.delivery.hosts.values()].filter(s => s.prefs.roots.length);
+
+export function cockpitStopVisible(view, id) {
+  if (id === "inbox-search" || id === "inbox-scope") return true;
+  if (view.inline.query) return id === "inbox-search-clear";
+  if (id === "cockpit-setup") return showStrip(view) && !configuredHosts(view).length;
+  return ["cockpit-overview", "cockpit-delivery", "cockpit-settings", "cockpit-refresh"].includes(id);
+}
+
 export function cockpitFrame(view, tree, model, t) {
-  const configured = [...view.delivery.hosts.values()].filter(s => s.prefs.roots.length);
+  const configured = configuredHosts(view);
   const busy = configured.some(s => s.busy);
   const refresh = busy ? "Checking for wikis…" : configured.length ? "Refresh" : "Choose folders in Settings first";
   const setup = cx => openSettings(view, null, cx);
@@ -32,7 +42,7 @@ export function cockpitFrame(view, tree, model, t) {
     }, busy || !configured.length))
     .child(tool("cockpit-settings", "settings", "Settings", setup)));
 
-  const strip = !(view.height < 240);
+  const strip = showStrip(view);
   view.listTop = 32 + 32 + (strip ? 40 : 0);
   if (!strip) return;
   const cell = (caption, value, color) => v_flex().flex_1().min_w(0).items_center()

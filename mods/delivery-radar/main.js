@@ -5,7 +5,7 @@ import { deliveryClient, deliveryVisible } from "./delivery-client.js";
 import { deliveryLinks } from "./delivery-model.js";
 import { deliveryBoard } from "./delivery-board.js";
 import { drawDeliverySettings } from "./delivery-settings.js";
-import { cockpitFrame } from "./cockpit.js";
+import { cockpitFrame, cockpitStopVisible } from "./cockpit.js";
 import { cockpitPreferences, saveCockpit } from "./cockpit-prefs.js";
 import { View } from "gpui-kit";
 import { v_flex, InputState, ScrollHandle } from "gpui-base";
@@ -14,7 +14,7 @@ import { modStatus, programOf } from "./name.js";
 import { descendants, ownStatus, stillSettled, terminalByAddress } from "./tree.js";
 import { inboxFacts } from "./facts.js";
 import { inboxWorktrees } from "./worktree.js";
-import { stopsInit, stopsEnd, focusRoot, enter } from "./focus.js";
+import { stopsInit, stopsEnd, focusRoot, enter, onStop, focusStop } from "./focus.js";
 import { FIRST, trackInboxRows, inboxInView, inboxFields, inboxSections } from "./row-model.js";
 import { DAY, initCustom, customView } from "./snooze.js";
 import { SEARCH_KEYS, inboxTop, inboxMatches, inboxSearchResults, pickInboxSpace } from "./filter.js";
@@ -161,6 +161,7 @@ export default class Inbox extends View {
   }
 
   clearBody() {
+    const active = onStop(this);
     this.cancelReveal();
     const view = /** @type {any} */ (this);
     for (const timer of ["detailsWait", "detailsFade", "detailsWatch", "dragWatch"]) {
@@ -170,7 +171,7 @@ export default class Inbox extends View {
     this.hovered = this.details = this.detailsOut = this.napMenu = this.hot = null;
     this.drag = this.sweep = this.back = this.landed = this.motion = null;
     view.fs.last = null;
-    view.fs.keyboard = false;
+    if (view.fs.keyboard && !cockpitStopVisible(this, active)) focusStop(this, "inbox-search");
     this.clockAt = Infinity;
     this.deliveryClocks = [];
     if (this.editing) this.editing.editor = null;

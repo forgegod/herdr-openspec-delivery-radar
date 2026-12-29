@@ -92,8 +92,8 @@ export function drawDeliverySettings(view, t) {
     else if (!filter || filter.length > 256 || /[\\/]/.test(filter)) editor.error = "Enter a basename filter";
     else {
       add();
-      view.selectView(view.cockpit.view, cx);
       client.configure(host, { ...state.prefs, roots: editor.roots, filter, maxDepth: Number(depth), cliPath: editor.cliPath.value() }, cx);
+      view.selectView(view.cockpit.view, cx);
     }
     cx.notify();
   })));
