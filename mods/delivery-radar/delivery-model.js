@@ -8,7 +8,8 @@ export function wikiName(wiki) {
 }
 
 export function deliveryIssue(d) {
-  if (d.project === null || ["warn", "warning", "error"].includes(d.severity)) return true;
+  if (d.project === null) return true;
+  if (d.severity != null && (typeof d.severity !== "string" || d.severity.trim().toLowerCase() !== "info")) return true;
   // Legacy missing/invalid and missing/oversized reports cannot establish absence.
   if (d.field === "bus" && d.reason === "Other bus target") return false;
   return !(d.field === "train" && d.reason === "handover-without-grant");

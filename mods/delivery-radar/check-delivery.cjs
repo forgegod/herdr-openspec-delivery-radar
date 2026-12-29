@@ -792,3 +792,18 @@ test("optional markers are scoped to their producer fields and explicit warnings
       assert.equal(deliveryIssue({ ...d, ...change }), true);
   }
 });
+
+test("only absent or informational severity allows a routine bus diagnostic to hide the badge", () => {
+  const f = fixture(), data = fleetData(), host = f.mod.delivery.hosts.get(null);
+  const [routing] = data.diagnostics;
+  f.mod.selectView("delivery", f.cx);
+  for (const [severity, expected] of [
+    ["fail", ["1 issue"]], [" Critical ", ["1 issue"]], ["", ["1 issue"]], [false, ["1 issue"]],
+    ["info", []], [" INFO ", []], [null, []], [undefined, []],
+  ]) {
+    data.diagnostics = [{ ...routing, severity }];
+    host.snapshot = f.context.parseFleet(JSON.stringify(data));
+    const header = find(f.render(), "delivery-local-wiki-0");
+    assert.deepEqual(texts(header).filter(s => / issues?$/.test(s)), expected, String(severity));
+  }
+});
