@@ -99,7 +99,8 @@ test("wiki and project intake share exact totals, lower bounds and diagnostic pr
   assert.equal(deliveryIntake(wiki, diagnostics, [target]).label, "3");
   const lower = deliveryIntake(wiki, diagnostics, [other]);
   assert.equal(lower.label, "4+");
-  assert.match(lower.tooltip, /incoming Other bus target.*held Other bus target.*pending_notes 4/);
+  assert.match(lower.tooltip, /incoming —, pending —, held —, pending_notes 4/);
+  assert.equal(lower.tooltip.match(/Other bus target/g).length, 1);
   other.inbox.pending_notes = 0;
   assert.equal(deliveryIntake(wiki, diagnostics, [other]).label, "—");
   other.inbox.pending_notes = null;
@@ -117,6 +118,31 @@ test("wiki and project intake share exact totals, lower bounds and diagnostic pr
   add("held", "wiki"); assert.equal(reason("held"), "held failed"); assert.equal(reason("pending"), "pending failed");
   add("records_root", "wiki"); assert.equal(reason("pending_notes"), "records_root failed");
   add("pending_notes", "wiki"); assert.equal(reason("pending_notes"), "pending_notes failed");
+});
+
+test("shared bus evidence appears once per tooltip and never explains missing notes or lanes", () => {
+  const f = fixture(), { parseFleet, deliveryIntake, deliveryReason } = f.context;
+  const data = fleetData(), [wiki] = data.wikis;
+  wiki.projects[0].inbox = { ...wiki.projects[1].inbox, pending_notes: 0 };
+  wiki.projects[0].train.reason = "no-grant";
+  data.diagnostics = [];
+  const host = f.mod.delivery.hosts.get(null);
+  f.mod.selectView("delivery", f.cx);
+  const render = () => {
+    host.snapshot = parseFleet(JSON.stringify(data));
+    return find(f.render(), "delivery-local-wiki-0");
+  };
+  const clean = render();
+  assert.deepEqual(texts(clean), ["team-delivery-wiki", "2 projects", "Intake 4+"]);
+  assert.doesNotMatch(clean.style.tooltip[0], /Bus not configured|Unavailable/);
+  assert.match(clean.style.tooltip[0], /incoming —, pending —, held —, pending_notes 0/);
+  data.diagnostics.push({ vault: wiki.vault, project: null, field: "bus", reason: "Redirected or missing directory" });
+  const header = render();
+  assert.ok(texts(header).includes("1 issue"));
+  for (const tip of [header.style.tooltip[0], ...wiki.projects.map(p => deliveryIntake(wiki, data.diagnostics, [p]).tooltip)])
+    assert.equal(tip.match(/Redirected or missing directory/g).length, 1);
+  for (const field of ["later", "pending_notes"])
+    assert.equal(deliveryReason(data.diagnostics, wiki.vault, "wiki", field), "Unavailable");
 });
 
 test("delivery role recognition and ordered project association are host and component scoped", () => {
@@ -161,7 +187,7 @@ test("delivery cards and navigation share unambiguous in-memory links, including
   f.mod.selectView("delivery", f.cx); f.render();
   const wiki = "delivery-local-wiki-0", row = wiki + "-project-1";
   const header = find(f.tree, wiki);
-  assert.deepEqual(texts(header), ["team-delivery-wiki", "2 projects", "Intake 7+", "2 issues"]);
+  assert.deepEqual(texts(header), ["team-delivery-wiki", "2 projects", "Intake 7+", "1 issue"]);
   assert.deepEqual(header.style.h, [28]);
   assert.match(header.style.tooltip[0], /Missing lane/);
   assert.ok(kit.walk(header).some(n => n.kind.endsWith("triangle-alert.svg")));
@@ -321,7 +347,10 @@ test("delivery rows distinguish train state, pause, zero, unavailable values and
     .map(field => ({ vault: "/vault", project: ["bus", "bindings"].includes(field) ? null : "wiki", field, reason: field }));
   assert.equal(texts(row()).filter(s => s === "—").length, 4);
   assert.deepEqual(kit.walk(row()).filter(n => n.items.includes("—")).map(n => n.style.tooltip[0]),
-    ["grant", "grant", "The train reported no wall-time limit.", "bus"]);
+    ["grant", "grant", "The train reported no wall-time limit.", "bindings"]);
+  const [bindings] = data.diagnostics.splice(1, 1);
+  assert.equal(kit.walk(row()).filter(n => n.items.includes("—")).at(-1).style.tooltip[0], "Unavailable");
+  data.diagnostics.splice(1, 0, bindings);
   assert.equal(tip("Unverified"), "grant");
   assert.equal(tip("Paused —"), "paused");
   assert.equal(tip("No budget data"), "budget");
@@ -679,4 +708,87 @@ test("Tab replenishes keyboard stops beyond the initial pool on long boards", ()
   f.event("delivery-radar-root", "on_key_up", { key: "tab" });
   assert.deepEqual(find(f.render(), last).style.tab_index, [0]);
   assert.ok(f.mod.fs.handles.size > 64);
+});
+
+test("parsed interactive grants distinguish legacy ambiguity, failures and explicit or silent absence", () => {
+  const legacy = "Grant missing or invalid", handover = "handover-without-grant";
+  for (const [reason, reports, badge] of [
+    ["invalid-evidence", [["train", legacy]], "1 issue"],
+    ["invalid-evidence", [["grant", "Invalid JSON"], ["train", legacy]], "2 issues"],
+    [handover, [["train", handover]], null],
+    [handover, [], null],
+    ["no-grant", [], null],
+  ]) {
+    const f = fixture(), data = fleetData(reason === "no-grant" ? "idle" : "unverified");
+    const [wiki] = data.wikis, [p] = wiki.projects;
+    wiki.projects = [p];
+    p.train.reason = reason;
+    data.diagnostics = reports.map(([field, reason]) => ({ vault: wiki.vault, project: p.project, field, reason }));
+    f.mod.delivery.hosts.get(null).snapshot = f.context.parseFleet(JSON.stringify(data));
+    f.mod.selectView("delivery", f.cx);
+    const header = find(f.render(), "delivery-local-wiki-0");
+    assert.deepEqual(texts(header).filter(s => / issues?$/.test(s)), badge ? [badge] : []);
+    if (badge) for (const [field, message] of reports)
+      assert.ok(header.style.tooltip[0].includes("wiki · " + field + " · " + message));
+    else {
+      const row = find(f.tree, "delivery-local-wiki-0-project-0");
+      assert.equal(holding(row, reason === handover ? "Unverified" : "Idle").style.tooltip[0], reason);
+      assert.equal(holding(row, "No budget data").style.tooltip[0], "Unavailable");
+      for (const n of kit.walk(f.tree)) assert.doesNotMatch(n.style.tooltip?.[0] || "", /Grant missing|Invalid JSON/);
+    }
+  }
+});
+
+test("folded diagnostics retain each source, isolate vaults and prefer failures in either order", () => {
+  for (const reverse of [false, true]) {
+    const f = fixture(), data = fleetData("unverified"), host = f.mod.delivery.hosts.get(null);
+    const [wiki] = data.wikis, [p] = wiki.projects;
+    host.prefs.roots = ["/root"];
+    Object.assign(p.train, { reason: "handover-without-grant", paused: null });
+    p.inbox = { ...wiki.projects[1].inbox };
+    data.wikis.push({ vault: "/empty", alias: "empty", projects: [] });
+    const failures = [
+      ["wiki", "train", "Invalid JSON"], ["wiki", "paused", "Unreadable directory"],
+      ["wiki", "budget", "Missing or oversized record"], ["foo", "bus", "Symlinked path"],
+      ["wiki", "incoming", "Denied"], ["foo", "incoming", "Denied"],
+      [null, "bus", "Redirected or missing directory"], ["foo", "unknown", "Future reason"],
+    ];
+    data.diagnostics = failures.map(([project, field, reason]) => ({ vault: wiki.vault, project, field, reason, severity: "info" }));
+    data.diagnostics.push(
+      { vault: wiki.vault, project: "wiki", field: "train", reason: p.train.reason },
+      { vault: wiki.vault, project: "foo", field: "bus", reason: "Other bus target" },
+      { vault: "/empty", project: null, field: "bus", reason: "Conflicting state" },
+      { vault: "/outside", project: null, field: "vault", reason: "Access denied" });
+    if (reverse) data.diagnostics.reverse();
+    host.snapshot = f.context.parseFleet(JSON.stringify(data));
+    f.mod.cockpit.trains = "all";
+    const compact = find(f.render(), "cockpit-train-1");
+    assert.match(holding(compact, "No wave data").style.tooltip[0], /^Invalid JSON/);
+    assert.equal(holding(compact, "Paused —").style.tooltip[0], "Unreadable directory");
+    f.mod.selectView("delivery", f.cx);
+    const row = find(f.render(), "delivery-local-wiki-0-project-0");
+    assert.match(holding(row, "—").style.tooltip[0], /^Invalid JSON/);
+    assert.equal(holding(row, "No budget data").style.tooltip[0], "Missing or oversized record");
+    assert.equal(f.context.deliveryReason(host.snapshot.diagnostics, wiki.vault, "foo", "held"), "Symlinked path");
+    host.folded.add(wiki.vault);
+    const header = find(f.render(), "delivery-local-wiki-0"), tip = header.style.tooltip[0];
+    assert.ok(texts(header).includes("8 issues"));
+    for (const report of failures)
+      assert.equal(tip.split("\n").filter(line => line === report.filter(Boolean).join(" · ")).length, 1);
+    assert.doesNotMatch(tip, /Conflicting state|Access denied/);
+    const empty = find(f.tree, "delivery-local-wiki-1");
+    assert.ok(texts(empty).includes("1 issue"));
+    assert.match(empty.style.tooltip[0], /Conflicting state/);
+    assert.ok(texts(f.tree).includes("/outside · vault · Access denied"));
+  }
+});
+
+test("optional markers are scoped to their producer fields and explicit warnings still count", () => {
+  const { deliveryIssue } = fixture().context;
+  for (const [field, reason] of [["bus", "Other bus target"], ["train", "handover-without-grant"]]) {
+    const d = { vault: "/vault", project: "wiki", field, reason };
+    assert.equal(deliveryIssue(d), false);
+    for (const change of [{ field: "grant" }, { project: null }, { severity: "warning" }, { severity: "error" }])
+      assert.equal(deliveryIssue({ ...d, ...change }), true);
+  }
 });

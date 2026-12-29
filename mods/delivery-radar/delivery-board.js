@@ -6,7 +6,7 @@ import { stop } from "./focus.js";
 import { deliveryVisible, intakeFields, laneFields, missingCli } from "./delivery-client.js";
 import { openSettings, saveDelivery } from "./delivery-settings.js";
 import { compactTrain, deliveryCell, drawDeliveryTrain } from "./delivery-train-view.js";
-import { deliveryFocus, deliveryIntake, deliveryOrder, deliveryReason, supervisorTarget, wikiName } from "./delivery-model.js";
+import { deliveryFocus, deliveryIntake, deliveryIssue, deliveryOrder, deliveryReason, supervisorTarget, wikiName } from "./delivery-model.js";
 
 function deliveryIcon(name) {
   return svg("mods/delivery-radar/icons/" + name + ".svg").size(12).flex_none();
@@ -24,19 +24,18 @@ function trainCard(view, model, state, wiki, p, id, t) {
     .tooltip([state.host ?? "This computer", wikiName(wiki), p.project, p.train?.reason].filter(Boolean).join(" · "));
   if (focus) deliveryControl(view, t, id, row.role("button").accessibility_label(p.project)
     .hover(h => h.bg(t.hover)).active(h => h.bg(t.selected)), focus);
-  const reason = field => deliveryReason(state.snapshot.diagnostics, wiki.vault, p.project, field);
+  const reason = (field, fallback) => deliveryReason(state.snapshot.diagnostics, wiki.vault, p.project, field, fallback);
   return { row, focus, reason };
 }
 
 function drawWiki(view, panel, model, state, wiki, id, t, now, visible) {
   const { diagnostics } = state.snapshot, { folded } = state;
-  const total = deliveryIntake(wiki, diagnostics), open = !folded.has(wiki.vault);
-  const issues = diagnostics.filter(d => d.vault === wiki.vault)
-    .map(d => [d.project, d.field, d.reason].filter(Boolean).join(" · "));
+  const issues = diagnostics.filter(d => d.vault === wiki.vault && deliveryIssue(d));
+  const total = deliveryIntake(wiki, diagnostics, wiki.projects, issues), open = !folded.has(wiki.vault);
   const count = wiki.projects.length;
   const header = h_flex().id(id).h(28).flex_none().items_center().gap(4).font_medium().text_size(11)
     .role("button").accessibility_label(wikiName(wiki))
-    .tooltip([wiki.alias, wiki.vault, total.tooltip, ...issues].join("\n"))
+    .tooltip([wiki.alias, wiki.vault, total.tooltip].join("\n"))
     .child(deliveryIcon("folder-git-2"))
     .child(div().truncate().flex_1().min_w(0).child(wikiName(wiki)))
     .child(count + (count === 1 ? " project" : " projects"))
