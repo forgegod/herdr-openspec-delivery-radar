@@ -1,4 +1,4 @@
-import { deliveryPill } from "./delivery-view.js";
+import { deliveryPill } from "./delivery-model.js";
 import { descendants, kidStatus, ownStatus, subAgents, treeStatus } from "./tree.js";
 
 // The settled tail opens on this many, then grows by MORE.

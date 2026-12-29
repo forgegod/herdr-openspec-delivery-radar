@@ -51,8 +51,8 @@ export function planMotion(view, entries, cx, { freeze, from } = /** @type {{ fr
   }
   view.motion = { sig, at, gen, fly, exits, step, leaving: false };
   // A frame drawn where they were, then let go.
-  cx.timer.after(16, (cx) => { if (view.motion.step !== step) return; view.motion.fly = {}; view.motion.leaving = true; cx.notify(); });
-  cx.timer.after(MOTION.duration + 50, (cx) => { if (view.motion.step !== step) return; view.motion.exits = []; cx.notify(); });
+  cx.timer.after(16, (cx) => { if (view.motion?.gen !== gen || view.motion.step !== step) return; view.motion.fly = {}; view.motion.leaving = true; cx.notify(); });
+  cx.timer.after(MOTION.duration + 50, (cx) => { if (view.motion?.gen !== gen || view.motion.step !== step) return; view.motion.exits = []; cx.notify(); });
 }
 
 // A row in its wrapper, which flies.

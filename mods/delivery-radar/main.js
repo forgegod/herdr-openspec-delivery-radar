@@ -2,7 +2,11 @@
 // Settled and snoozed live on the agent's own terminal (`settled=<ms>:<turn>`, `snoozed=<wake ms>`): every mod sees them and they end with it.
 
 import { deliveryClient, deliveryVisible } from "./delivery-client.js";
-import { deliveryLinks, deliveryPanel } from "./delivery-view.js";
+import { deliveryLinks } from "./delivery-model.js";
+import { deliveryBoard } from "./delivery-board.js";
+import { drawDeliverySettings } from "./delivery-settings.js";
+import { cockpitFrame } from "./cockpit.js";
+import { cockpitPreferences, saveCockpit } from "./cockpit-prefs.js";
 import { View } from "gpui-kit";
 import { v_flex, InputState, ScrollHandle } from "gpui-base";
 import { checking, agents, terminals, panes, spaces, focused, theme, shared, setShared, setAgentOrder, props, nextCommand, settings, layout, window } from "herdr";
@@ -13,13 +17,13 @@ import { inboxWorktrees } from "./worktree.js";
 import { stopsInit, stopsEnd, focusRoot, enter } from "./focus.js";
 import { FIRST, trackInboxRows, inboxInView, inboxFields, inboxSections } from "./row-model.js";
 import { DAY, initCustom, customView } from "./snooze.js";
-import { SEARCH_KEYS, inboxMatches, inboxSearchResults, pickInboxSpace } from "./filter.js";
+import { SEARCH_KEYS, inboxTop, inboxMatches, inboxSearchResults, pickInboxSpace } from "./filter.js";
 import { step } from "./list.js";
 import { inboxActions } from "./actions.js";
 import { inboxDrag } from "./drag.js";
 import { inboxRowView } from "./row-view.js";
-import { inboxList, searchList } from "./list-view.js";
-import { sidebarParts } from "./sidebar.js";
+import { inboxList, inboxNotice, searchList } from "./list-view.js";
+import { sidebarParts, sidebarSelection } from "./sidebar.js";
 import { KEY, readLocal } from "./store.js";
 import { rememberNotice, forgetNotice, undoNotice } from "./notice.js";
 import { prunePins } from "./pins.js";
@@ -29,7 +33,7 @@ import { writeLabel } from "./labels.js";
 const RETRY = 60000;
 
 function revealVisible({ rail, stack } = sidebarParts(layout()), active = window()?.active) {
-  return active && !rail?.hidden && !stack?.hidden && (!stack || stack.active === "inbox");
+  return active && !rail?.hidden && !stack?.hidden && sidebarSelection(stack) === "inbox";
 }
 
 function inboxVisible({ rail, stack } = sidebarParts(layout()), active = window()?.active) {
@@ -43,6 +47,9 @@ export default class Inbox extends View {
     this.cancelReveal();
     this.listScroll?.release();
     this.searchScroll?.release();
+    this.boardScroll?.release();
+    this.settingsScroll?.release();
+    this.boardScroll = this.settingsScroll = null;
     this.listScroll = null;
     this.searchScroll = null;
     stopsEnd(this);
@@ -54,6 +61,9 @@ export default class Inbox extends View {
     this.worktrees = inboxWorktrees();
     this.delivery = deliveryClient();
     this.delivery.sync(cx);
+    this.cockpit = cockpitPreferences();
+    this.boardScroll = ScrollHandle.new();
+    this.settingsScroll = ScrollHandle.new();
     this.listScroll = ScrollHandle.new();
     this.searchScroll = ScrollHandle.new();
     // A menu of its own holds the keyboard off every stop for as long as it's open, and gives it back to the one it opened from.
@@ -110,16 +120,16 @@ export default class Inbox extends View {
     // A Working time is drawn again once it reads differently (`clockAt`, list-view.js).
     // Render says when again each time, so a list hidden meanwhile draws nothing.
     cx.timer.every(1000, (cx) => {
-      const parts = sidebarParts(layout()), win = window(), inboxMode = parts.stack?.active !== "lists";
+      const parts = sidebarParts(layout()), win = window(), inboxMode = sidebarSelection(parts.stack) === "inbox";
       this.delivery.sync(cx, parts, win);
       if (props()?.home) {
         if (inboxMode) this.compute(cx, true, parts, win);
         else this.agentOrder = null;
       }
       const now = Date.now();
-      if (!this.deliveryHidden && !this.inline?.query && deliveryVisible(parts, win)
+      if (!this.editing && !this.inline?.query && deliveryVisible(parts, win)
         && this.deliveryClocks?.some(({ next, state, wiki }) =>
-          next <= now && !state.prefs.collapsed && !state.folded.has(wiki.vault))) {
+          next <= now && (this.cockpit.view === "overview" || (!state.prefs.collapsed && !state.folded.has(wiki.vault))))) {
         this.deliveryClocks = [];
         cx.notify();
       }
@@ -127,7 +137,7 @@ export default class Inbox extends View {
     });
     // The cards' times (5m, 2h) move on by the minute, as T3's do.
     cx.timer.every(60000, (cx) => {
-      if (inboxVisible()) cx.notify();
+      if (this.cockpit.view === "overview" && !this.inline.query && !this.editing && inboxVisible()) cx.notify();
     });
     // `delivery-radar.settle`: the settle key standalone (keys.json); the layout binds `t3-tabs.settle`, which the tab bar handles even when hidden.
     // `delivery-radar.custom-snooze:<address>:<wake ms>`: the Custom dialog, a copy of this mod with no loop of its own.
@@ -135,7 +145,8 @@ export default class Inbox extends View {
     cx.spawn(async (cx) => {
       for (;;) {
         const command = await nextCommand();
-        if (command === "settle") this.settleKey(cx);
+        if (command === "overview" || command === "delivery") this.selectView(command, cx);
+        else if (command === "settle") this.settleKey(cx);
         else if (command.startsWith("custom-snooze:")) this.customSnooze(command.slice("custom-snooze:".length), cx);
         else if (command === "undo") await this.undo(cx);
         // pane.go onto this list (mod.json's "focusable"): the keyboard starts at Search.
@@ -147,6 +158,30 @@ export default class Inbox extends View {
         cx.notify();
       }
     });
+  }
+
+  clearBody() {
+    this.cancelReveal();
+    const view = /** @type {any} */ (this);
+    for (const timer of ["detailsWait", "detailsFade", "detailsWatch", "dragWatch"]) {
+      view[timer]?.cancel();
+      view[timer] = null;
+    }
+    this.hovered = this.details = this.detailsOut = this.napMenu = this.hot = null;
+    this.drag = this.sweep = this.back = this.landed = this.motion = null;
+    view.fs.last = null;
+    view.fs.keyboard = false;
+    this.clockAt = Infinity;
+    this.deliveryClocks = [];
+    if (this.editing) this.editing.editor = null;
+    this.editing = null;
+  }
+
+  selectView(name, cx) {
+    this.clearBody();
+    this.cockpit = saveCockpit({ ...this.cockpit, view: name });
+    if (name === "overview" && !this.inline.query && revealVisible()) this.requestReveal(this.inView, cx);
+    cx.notify();
   }
 
   matches(cx) { return inboxMatches(this, this.compute(cx)); }
@@ -314,7 +349,7 @@ export default class Inbox extends View {
     // As T3's route reveal: an agent brought into view from elsewhere (a key, the picker, its pane) that the space
     // filter hides widens the filter to every space, kept. Not on the first draw, and a filter you pick isn't undone.
     // Only while the Inbox is the mode (or docked alone): moving about in Lists isn't bringing a card into view.
-    const sidebar = parts, { stack } = sidebar, inboxMode = !stack || stack.active === "inbox", active = win?.active;
+    const sidebar = parts, { stack } = sidebar, inboxMode = sidebarSelection(stack) === "inbox", active = win?.active;
     const routeChanged = this.inView !== undefined && inView !== this.inView;
     const searching = Boolean(this.inline.query), visible = revealVisible(sidebar, active);
     // As in T3, a route reached while search replaces the list waits until the normal rows return.
@@ -325,7 +360,7 @@ export default class Inbox extends View {
       const a = every.find((x) => x.address === inView);
       if (a && !this.scope.includes(a.space)) { this.scope = []; localStorage.setItem("scope", "[]"); this.limit = FIRST; }
     }
-    if (!visible) this.cancelReveal();
+    if (!visible || (!searching && (this.editing || this.cockpit.view === "delivery"))) this.cancelReveal();
     else if (normalRoute) this.requestReveal(inView === this.hovered ? null : inView, cx);
     this.inView = inView;
     // A space that's gone reads as all; its id stays stored, so the scope returns with it.
@@ -417,14 +452,22 @@ export default class Inbox extends View {
     const t = theme(), zoom = Number(settings()?.zoom) || 1;
     const model = this.compute(cx, false), { leading: cards, ordered, napRows, inView, inboxMode } = model;
     const tree = v_flex().id("delivery-radar-root").relative().size_full().min_h(0).bg(t.chrome).text_size(14)
-      .on_size_change((size) => { this.height = size.height / zoom; this.width = size.width / zoom; });
+      .on_size_change((size, cx) => {
+        const short = this.height < 240;
+        this.height = size.height / zoom;
+        this.width = size.width / zoom;
+        if (short !== (this.height < 240)) cx.notify();
+      });
     let drawn = new Set();
     const { query } = this.inline;
-    if (query) {
-      this.deliveryClocks = [];
-      // No cards request checkout data while the compact results are drawn.
+    this.deliveryClocks = [];
+    const overview = !query && !this.editing && this.cockpit.view === "overview";
+    if (!overview) {
+      this.clockAt = Infinity;
       this.worktrees.frame().flush(cx);
       this.publishRows(inboxMode, cards, [...napRows, ...model.rows], inView, ordered);
+    }
+    if (query) {
       const results = inboxSearchResults(model, query);
       const at = results[this.inlineIndex(results)]?.a.address ?? null;
       if (at !== this.inline.at) {
@@ -434,16 +477,23 @@ export default class Inbox extends View {
       const { top, list } = searchList(this, t, model, results);
       tree.child(top).child(list);
     } else {
-      const actions = inboxActions(this, model), drag = inboxDrag(this, t, model, actions);
-      this.publishRows(inboxMode, cards, [...napRows, ...drag.rows], inView, ordered);
-      drawn = new Set([...cards, ...napRows, ...drag.rows].map((a) => a.address));
+      tree.child(inboxTop(this, t, model));
+      cockpitFrame(this, tree, model, t);
       model.deliveryLinks = deliveryLinks(this.delivery.hosts, model);
-      const rows = inboxRowView(this, t, model, actions, drag);
-      const { top, list } = inboxList(this, t, model, drag, rows, cx);
-      drag.root(tree).child(top).child(list).child(deliveryPanel(this, model, t));
-      const ghost = drag.ghost(rows);
-      if (ghost) tree.child(ghost);
-      rows.flushCheckouts(cx);
+      if (this.editing) tree.child(drawDeliverySettings(this, t));
+      else if (!overview) tree.child(deliveryBoard(this, model, t, model.now));
+      else {
+        const actions = inboxActions(this, model), drag = inboxDrag(this, t, model, actions);
+        this.publishRows(inboxMode, cards, [...napRows, ...drag.rows], inView, ordered);
+        drawn = new Set([...cards, ...napRows, ...drag.rows].map((a) => a.address));
+        const rows = inboxRowView(this, t, model, actions, drag);
+        drag.root(tree).child(inboxList(this, t, model, drag, rows, cx));
+        const ghost = drag.ghost(rows);
+        if (ghost) tree.child(ghost);
+        rows.flushCheckouts(cx);
+      }
+      const notice = inboxNotice(this, t);
+      if (notice) tree.child(notice.measureSummary).child(notice.notice);
     }
     // A row that left the list under the pointer (to the folded Working shelf, or filtered out) never reports the pointer
     // leaving it: forget it, or its card and Settle come back with it.

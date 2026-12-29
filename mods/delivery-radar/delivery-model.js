@@ -1,13 +1,9 @@
-import { div } from "gpui-kit";
-import { h_flex, v_flex } from "gpui-base";
 import { run } from "herdr";
-import { intakeFields, laneFields } from "./delivery-client.js";
-import { deliveryButton, deliveryEditor, drawDeliverySettings, saveDelivery } from "./delivery-settings.js";
-import { drawDeliveryTrain } from "./delivery-train-view.js";
+import { intakeFields } from "./delivery-client.js";
 import { focusAgent } from "./zoom.js";
 import { prepareSpace } from "./space-arrival.js";
 
-function wikiName(wiki) {
+export function wikiName(wiki) {
   return wiki.alias.split(/[\\/]/).filter(Boolean).pop() || wiki.alias;
 }
 
@@ -122,7 +118,7 @@ export function deliveryPill(link) {
   return { label, tone: "accent", accessibilityLabel: link.role + " · " + label };
 }
 
-function deliveryFocus(model, state, wiki, project) {
+export function deliveryFocus(model, state, wiki, project) {
   const matches = [...model.deliveryLinks.values()].filter(m => m.wiki === wiki && (!m.project || m.project === project));
   for (const key of [project, null]) {
     const live = matches.filter(m => m.role === "supervisor" && m.project === key);
@@ -136,7 +132,7 @@ function deliveryFocus(model, state, wiki, project) {
   return () => { const { id } = spaces[0]; prepareSpace(id); run("space.select", { id }); };
 }
 
-function supervisorButton(id, tiers, project, fallback, t) {
+export function supervisorTarget(tiers, project, fallback) {
   const targets = tiers?.get(project) ?? tiers?.get(null) ?? [];
   const ambiguous = targets.length > 1;
   const action = ambiguous ? null : targets.length ? () => focusAgent(targets[0]) : fallback;
@@ -144,83 +140,5 @@ function supervisorButton(id, tiers, project, fallback, t) {
     : targets.length ? "Focus the live Supervisor"
     : fallback ? "No live Supervisor · Select the matching space"
     : "No live Supervisor or unique matching space on this host";
-  const label = "Focus Supervisor";
-  return div().id(id + "-supervisor").role("button").accessibility_label(label).tooltip(tip)
-    .text_size(11).text_color(action ? t.accent : t.muted).px(4).py(2).child(label)
-    .when(Boolean(action), el => el.cursor_pointer().hover(h => h.underline()))
-    .on_mouse_down("left", (_, cx) => cx.stop_propagation())
-    .on_click((_, cx) => { cx.stop_propagation(); action?.(); });
-}
-
-function drawWiki(view, panel, model, state, wiki, id, t, now) {
-  const { diagnostics } = state.snapshot, { folded } = state;
-  const total = deliveryIntake(wiki, diagnostics), open = !folded.has(wiki.vault);
-  const issues = diagnostics.filter(d => d.vault === wiki.vault)
-    .map(d => [d.project, d.field, d.reason].filter(Boolean).join(" · "));
-  const header = (open ? "▾ " : "▸ ") + wikiName(wiki) + " · Intake " + total.label + (issues.length ? " ⚠" : "");
-  panel.child(div().id(id).h(24).flex_none().truncate().cursor_pointer().font_medium()
-    .when(parseInt(total.label, 10) > 0, el => el.text_color(t.accent))
-    .tooltip([wiki.vault, total.tooltip, ...issues].join("\n")).child(header)
-    .on_click((_, cx) => { if (open) folded.add(wiki.vault); else folded.delete(wiki.vault); cx.notify(); }));
-  if (!open) return;
-  wiki.projects.forEach((p, index) => {
-    const intake = deliveryIntake(wiki, diagnostics, [p]);
-    const focus = deliveryFocus(model, state, wiki, p.project);
-    const rowId = id + "-project-" + index;
-    const row = v_flex().id(rowId).flex_none().px(6).py(3)
-      .when(Boolean(focus), el => el.cursor_pointer().role("button").hover(h => h.bg(t.selected)).on_click(focus))
-      .child(div().truncate().tooltip(intake.tooltip).child(p.project + " · Intake " + intake.label));
-    for (const fields of [intakeFields, laneFields]) {
-      const counts = fields === intakeFields ? p.inbox : p.lanes;
-      const labels = fields === intakeFields ? ["Incoming", "Pending", "Held", "Notes"] : ["Now", "Next", "Later", "Parked"];
-      const values = fields.map((k, i) => labels[i] + " " + (counts[k] ?? "—"));
-      const details = fields.map((k, i) => labels[i] + " " + (counts[k] ?? deliveryReason(diagnostics, wiki.vault, p.project, k)));
-      row.child(div().text_size(11).text_color(t.muted).truncate().tooltip(details.join("\n")).child(values.join("  ")));
-    }
-    const next = drawDeliveryTrain(row, p, field => deliveryReason(diagnostics, wiki.vault, p.project, field), now, t);
-    if (next < Infinity) view.deliveryClocks.push({ next, state, wiki });
-    row.child(supervisorButton(rowId, model.deliverySupervisors.get(wiki), p.project, focus, t));
-    panel.child(row);
-  });
-}
-
-export function deliveryPanel(view, model, t) {
-  const client = view.delivery, now = Date.now();
-  view.deliveryClocks = [];
-  const panel = v_flex().id("delivery-wikis").flex_none().max_h(180).overflow_y_scroll()
-    .px(8).text_size(12).text_color(t.foreground);
-  panel.child(deliveryButton("delivery-toggle", (view.deliveryHidden ? "▸ " : "▾ ") + "Delivery Wikis",
-    (_, cx) => { view.deliveryHidden = !view.deliveryHidden; cx.notify(); }).h(24).font_medium());
-  if (view.deliveryHidden) return panel;
-  for (const state of client.hosts.values()) {
-    const { host, prefs, snapshot, online, error, stale } = state;
-    const id = "delivery-" + (host === null ? "local" : "remote-" + host);
-    const message = text => panel.child(div().flex_none().truncate().tooltip(text).text_color(t.muted).child(text));
-    panel.child(h_flex().flex_none().h(24).items_center()
-      .child(deliveryButton(id, (prefs.collapsed ? "▸ " : "▾ ") + (host ?? "Local"), (_, cx) => {
-        state.prefs = saveDelivery(host, { ...prefs, collapsed: !prefs.collapsed });
-        cx.notify();
-      }).flex_1().min_w(0).truncate())
-      .child(deliveryButton(id + "-settings", state.editor ? "Cancel" : "Settings", (_, cx) => {
-        state.editor = state.editor ? null : deliveryEditor(prefs);
-        cx.notify();
-      }))
-      .child(deliveryButton(id + "-refresh", "Refresh", (_, cx) => { client.refresh(host, cx); cx.notify(); })));
-    if (state.editor) drawDeliverySettings(panel, client, state, id);
-    if (prefs.collapsed) continue;
-    if (!online) message("Offline");
-    if (error) message(error);
-    if (snapshot) message((stale ? "Stale · " : "") + "Observed " + new Date(snapshot.observed_at_ms).toISOString());
-    if (!snapshot) {
-      if (state.busy) message("Discovering wikis…");
-      continue;
-    }
-    if (!snapshot.wikis.length) message("No wikis found");
-    for (const d of snapshot.diagnostics) {
-      if (!snapshot.wikis.some(w => w.vault === d.vault))
-        message([d.vault, d.project, d.field, d.reason].filter(Boolean).join(" · "));
-    }
-    snapshot.wikis.forEach((wiki, i) => drawWiki(view, panel, model, state, wiki, id + "-wiki-" + i, t, now));
-  }
-  return panel;
+  return { action, tip };
 }

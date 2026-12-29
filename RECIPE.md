@@ -2,11 +2,15 @@
 
 Delivery Radar is a Herdr App sidebar modeled on the Settle sidebar of [T3 Code](https://github.com/pingdotgg/t3code).
 
-## Reading the inbox
+## Overview and Delivery
+
+Use the tabs below Search or run `delivery-radar.overview` or `delivery-radar.delivery`. The sidebar remembers your view. Search either view for agents, then clear the query to return. Undo appears at the bottom of either view or in the layout footer.
+
+**Overview** shows agents and trains in one scrolling list. The status strip counts agents needing attention, working agents, running trains and intake. It hides when the sidebar is shorter than 240 logical pixels.
 
 **Needs You** comes first. Blocked agents, terminal failures and agents with blocked descendants appear here, longest wait first, with ties sorted by address. Each agent appears once. A blocked pin keeps its pin badge here, even with an active snooze or a stale settlement label.
 
-**Pinned** follows in shared pin order, then **Done** with recent replies, unseen completions and returns first. All three sections stay expanded. **Working**, **Idle**, **Snoozed** and **Settled** show counts and start folded. Each remembers its toggle. Working and Idle use muted single lines. The focused row stays visible even in a folded shelf. Search and `agent.next` include folded agents within the selected spaces.
+**Trains** shows running, held and crashed trains and projects with paused budgets. **Pinned** follows in shared pin order, then **Done** with recent replies, unseen completions and returns first. The leading sections stay expanded. **Working**, **Idle**, **Snoozed** and **Settled** show counts and start folded. Each remembers its toggle. Working and Idle use muted single lines. The focused row stays visible even in a folded shelf. Search and `agent.next` include folded agents within the selected spaces.
 
 Hover or use the keyboard to **Pin** or **Unpin** without opening the agent. Drag within Pinned to reorder. Pinning wakes a snoozed agent. Snoozing keeps its pin, and waking it returns it to Pinned. Settle removes the pin and ends the snooze. Undo restores the previous pin position alongside newer pins.
 
@@ -18,9 +22,9 @@ The shared list `t3.pins` controls pin membership and order. Live terminals pers
 
 Delivery Radar is derived from [JinJieBeWater/herdr-t3-inbox](https://github.com/JinJieBeWater/herdr-t3-inbox) under [Apache-2.0](LICENSE).
 
-## Delivery Wikis
+## Delivery setup
 
-Install `delivery-wiki` on each host you want to monitor. Below the Inbox, open **Delivery Wikis**, choose **Settings** for that host, add one or more search roots and select **Save & Refresh**. The default filter is `*-delivery-wiki` and the default depth is 3 (0–64). Depth 0 checks the root itself. Remove all roots to stop polling that host.
+Install `delivery-wiki` on each host you want to monitor. Use the gear or **Set up delivery** for this computer. For a remote machine, open **Delivery** and choose **Settings** beside its name. The board and settings form each use the full scrolling area. Add one or more search roots and select **Save & Refresh**. The default filter is `*-delivery-wiki` and the default depth is 3 (0–64). Depth 0 checks the root itself. Remove all roots to stop polling that host.
 
 Use paths as the host sees them. **Browse** uses the local picker when available. Enter remote paths directly. On Windows with WSL, enter a plain distro path. The Windows folder picker is hidden because it returns Windows paths. If the bare command fails or **CLI not found** appears, set **CLI path** (`cliPath`) to the executable on that host. For a Windows npm shim, specify `delivery-wiki.cmd` or its full path. Custom installations can use a full executable path, without shell arguments.
 
@@ -34,7 +38,7 @@ Expand a wiki to see each project's **Now**, **Next**, **Later** and **Parked** 
 
 Clicking a project row focuses its unique live Supervisor or, failing that, a unique matching space on the same host, and does nothing if the target is ambiguous. The row can still focus a unique matching space when ambiguous shared-root links are hidden. A single shared Supervisor’s card shows the wiki name. Other matched Supervisor and Driver cards show the project key.
 
-**Refresh** repeats discovery. Hidden views defer refresh until visible. **Observed** shows the host timestamp in UTC. **Stale** means three minutes have passed since local receipt. An offline host or failed request can leave its last reading visible. Only preferences persist. Discovery and counts stay in memory, and the panel never writes to the wikis.
+**Refresh** repeats discovery on all online machines with configured folders. Hidden views defer refresh until visible. **Observed** shows the host timestamp in UTC. **Stale** means three minutes have passed since local receipt. An offline host or failed request can leave its last reading visible. Only preferences persist. Discovery and counts stay in memory, and the panel never writes to the wikis.
 
 ## Installation and migration
 
@@ -63,7 +67,7 @@ To update, back up local edits and replace `mods/delivery-radar/`. When migratin
 - A card moves away without a pointer-leave event: clear the hover state on Settle / Un-settle.
 - A hover style reaches text but not an `svg`; keep hover as state so icon and label brighten together.
 - Herdr eases only later changes to an element: a row that moves gets a new id, is drawn once where it was, then let go.
-- Herdr can't scroll a plain list from code, so unlike T3 the row in view isn't scrolled into view.
+- Returning to Overview reveals the focused row. Scroll targets count every direct list child, including Trains.
 - `.tooltip()` takes only a string in the shell's own style, hence a `HoverCard`; it doesn't flip, so what sits at the window's bottom must open upward itself. The details card is solid: T3's glass blurs what's behind it, and a mod can't.
 - No auto-settle. Settling never touches the process.
 

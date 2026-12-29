@@ -1,5 +1,5 @@
 import { div } from "gpui-kit";
-import { Input, InputState, h_flex } from "gpui-base";
+import { Input, InputState, h_flex, v_flex } from "gpui-base";
 import { pickFolder, settings, window } from "herdr";
 import { readLocal } from "./store.js";
 
@@ -43,7 +43,23 @@ export function deliveryEditor(prefs) {
   return editor;
 }
 
-export function drawDeliverySettings(panel, client, state, id) {
+export function openSettings(view, host, cx) {
+  if (view.editing?.host === host) return;
+  view.clearBody();
+  const state = view.delivery.hosts.get(host);
+  state.editor = deliveryEditor(state.prefs);
+  view.editing = state;
+  cx.notify();
+}
+
+export function drawDeliverySettings(view, t) {
+  const state = view.editing, client = view.delivery;
+  const id = "delivery-" + (state.host === null ? "local" : "remote-" + state.host);
+  const panel = v_flex().id("delivery-settings").flex_1().min_h(0).px(8).text_size(12).text_color(t.foreground)
+    .overflow_y_scroll().track_scroll(view.settingsScroll);
+  panel.child(h_flex().h(32).flex_none().items_center()
+    .child(div().flex_1().min_w(0).truncate().child(state.host ?? "This computer"))
+    .child(deliveryButton(id + "-settings", "Cancel", (_, cx) => view.selectView(view.cockpit.view, cx))));
   const { host, editor } = state;
   const wsl = window()?.platform === "windows" && settings()?.wsl;
   const line = () => h_flex().flex_none().items_center().gap(4).h(28);
@@ -76,9 +92,10 @@ export function drawDeliverySettings(panel, client, state, id) {
     else if (!filter || filter.length > 256 || /[\\/]/.test(filter)) editor.error = "Enter a basename filter";
     else {
       add();
-      state.editor = null;
+      view.selectView(view.cockpit.view, cx);
       client.configure(host, { ...state.prefs, roots: editor.roots, filter, maxDepth: Number(depth), cliPath: editor.cliPath.value() }, cx);
     }
     cx.notify();
   })));
+  return panel.child(div().flex_none().h(8));
 }

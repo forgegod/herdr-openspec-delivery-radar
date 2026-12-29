@@ -4,11 +4,15 @@
 
 Delivery Radar 是 Herdr App 的侧栏，设计参考了 [T3 Code](https://github.com/pingdotgg/t3code) 的 Settle 侧栏。
 
-## 查看收件箱
+## Overview（概览）和 Delivery（交付）
+
+使用搜索框下方的标签页，或运行 `delivery-radar.overview` 和 `delivery-radar.delivery` 切换视图。侧栏会记住所选视图。在任一视图中都可以搜索 agent，清空搜索即可返回。Undo 显示在视图底部或布局的页脚中。
+
+**Overview** 将 agent 和交付列车放在同一个滚动列表中。状态栏显示需要处理的 agent 数、工作中的 agent 数、运行中的列车数和 Intake 总数。侧栏高度低于 240 个逻辑像素时，状态栏会隐藏。
 
 **Needs You（需要你处理）** 排在最前。等待处理、终端报错或下级 agent 受阻的 agent 都在这里，等待最久的排在最前，等待时间相同时按地址排序。每个 agent 只出现一次。即使正在稍后提醒或仍有旧的 Settle 标签，受阻的置顶 agent 也会显示在这里，并保留置顶标记。
 
-接下来是按共享顺序排列的 **Pinned（置顶）**，然后是 **Done（已完成）**，最近的回复、未读的完成消息和刚返回的 agent 排在前面。这三个区域始终展开。**Working（工作中）**、**Idle（空闲）**、**Snoozed（稍后提醒）** 和 **Settled（已收纳）** 显示数量，默认折叠，各自记住开合状态。Working 和 Idle 使用淡色单行。即使折叠，当前聚焦的行仍然可见。搜索和 `agent.next` 都包括所选空间中折叠的 agent。
+**Trains（列车）** 显示运行中、被搁置或崩溃的列车，以及预算已暂停的项目。接下来是按共享顺序排列的 **Pinned（置顶）**，然后是 **Done（已完成）**，最近的回复、未读的完成消息和刚返回的 agent 排在前面。以上区域始终展开。**Working（工作中）**、**Idle（空闲）**、**Snoozed（稍后提醒）** 和 **Settled（已收纳）** 显示数量，默认折叠，各自记住开合状态。Working 和 Idle 使用淡色单行。即使折叠，当前聚焦的行仍然可见。搜索和 `agent.next` 都包括所选空间中折叠的 agent。
 
 悬停或用键盘选择 **Pin（置顶）** 或 **Unpin（取消置顶）**，不会打开 agent。在 Pinned 内拖动可以排序。置顶会唤醒 agent。Snooze 保留置顶，唤醒后回到 Pinned。Settle 会取消置顶并结束 Snooze。Undo 恢复原有置顶位置，同时保留后来置顶的 agent。
 
@@ -20,9 +24,9 @@ Delivery Radar 是 Herdr App 的侧栏，设计参考了 [T3 Code](https://githu
 
 Delivery Radar 基于 [JinJieBeWater/herdr-t3-inbox](https://github.com/JinJieBeWater/herdr-t3-inbox)，沿用 [Apache-2.0](LICENSE) 许可证。
 
-## Delivery Wikis（交付知识库）
+## 配置交付知识库
 
-在每台需要监控的主机上安装 `delivery-wiki`。展开收件箱下方的 **Delivery Wikis**，打开对应主机的 **Settings**，添加一个或多个搜索根目录，然后选择 **Save & Refresh**。默认过滤条件为 `*-delivery-wiki`，默认深度为 3（范围 0–64）。深度为 0 时只检查根目录本身。移除全部根目录即可停止轮询该主机。
+在每台需要监控的主机上安装 `delivery-wiki`。点击齿轮或 **Set up delivery** 配置本机。配置远程主机时，打开 **Delivery**，点击对应主机名旁的 **Settings**。看板和设置表单各自占满可滚动区域。添加一个或多个搜索根目录，然后选择 **Save & Refresh**。默认过滤条件为 `*-delivery-wiki`，默认深度为 3（范围 0–64）。深度为 0 时只检查根目录本身。移除全部根目录即可停止轮询该主机。
 
 请使用目标主机上的路径。本机支持文件夹选择器时可用 **Browse**，远程路径请直接输入。在 Windows + WSL 模式下，请直接输入发行版内的路径。由于 Windows 文件夹选择器会返回 Windows 路径，此时会隐藏选择器。如果直接运行命令失败或出现 **CLI not found**，请在 **CLI path**（`cliPath`）中指定该主机上的可执行文件。Windows 上通过 npm 安装时，可填写 `delivery-wiki.cmd` 或其完整路径。自定义安装可填写完整路径，无需添加 shell 参数。
 
@@ -36,7 +40,7 @@ Delivery Radar 基于 [JinJieBeWater/herdr-t3-inbox](https://github.com/JinJieBe
 
 点击项目行会聚焦该项目唯一在线的 Supervisor，否则会聚焦同一主机上唯一匹配的工作空间，若无法唯一确定目标，点击无效。共享根目录的关联因存在多个匹配而隐藏时，点击项目行仍可选择唯一匹配的工作空间。唯一的共享 Supervisor 卡片显示知识库名称，其他匹配的 Supervisor 和 Driver 卡片显示项目键。
 
-**Refresh** 会重新搜索。视图隐藏时，刷新会推迟到再次可见时执行。**Observed** 显示主机的 UTC 观测时间。**Stale** 表示本地已超过三分钟未收到新数据。主机离线或请求失败时仍可能显示上次的结果。只有偏好设置会持久保存，搜索结果和数量仅保留在内存中，面板不会写入知识库。
+**Refresh** 会在所有已配置目录的在线主机上重新搜索。视图隐藏时，刷新会推迟到再次可见时执行。**Observed** 显示主机的 UTC 观测时间。**Stale** 表示本地已超过三分钟未收到新数据。主机离线或请求失败时仍可能显示上次的结果。只有偏好设置会持久保存，搜索结果和数量仅保留在内存中，面板不会写入知识库。
 
 ## 安装和迁移
 
@@ -65,7 +69,7 @@ Delivery Radar 基于 [JinJieBeWater/herdr-t3-inbox](https://github.com/JinJieBe
 - 卡片移走时不会触发指针离开事件：Settle / Un-settle 时清掉悬停状态。
 - 悬停样式能作用到文字，作用不到 `svg`；把悬停做成状态，图标和文字才能一起变亮。
 - Herdr 只对元素后续的变化做缓动：移动的行要换新 id，先在原位画一次，再放开。
-- Herdr 不能用代码滚动普通列表，所以和 T3 不同，当前查看的行不会自动滚到视野内。
+- 返回 Overview 时，列表会自动滚动到当前聚焦的行。滚动索引包含所有直接子项，包括 Trains。
 - `.tooltip()` 只接受字符串且用外壳自己的样式，所以用 `HoverCard`；它不会翻转，窗口底部的控件要自己向上打开。详情卡片是实色的：T3 的毛玻璃会模糊背后内容，mod 做不到。
 - 不做自动 Settle。Settle 从不影响进程。
 

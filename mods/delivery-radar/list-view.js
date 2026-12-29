@@ -4,6 +4,7 @@ import { settings, layout } from "herdr";
 import { glow, undoLabel } from "./tip.js";
 import { MOTION, planMotion, flying } from "./motion.js";
 import { focusStop, onStop, stop } from "./focus.js";
+import { trainsSection } from "./delivery-board.js";
 import { inboxTop } from "./filter.js";
 import { FIRST, MORE, ago } from "./row-model.js";
 import { projectMark } from "./project.js";
@@ -11,7 +12,7 @@ import { projectMark } from "./project.js";
 // T3's slim rows and Show more (h-9) and its shelves' headers (h-8), logical px.
 export const SLIM = 36, SHELF = 32;
 // T3's list: 1px between its items (gap-px), a card's item adding 2 above and below (py-0.5); 8 in, and a card's 2 more at the top.
-export const STACK = 1, CARD_GAP = 5, LIST_TOP = 8;
+export const STACK = 1, CARD_GAP = 5, LIST_TOP = 8, SHELF_LEAD = 8;
 
 export function searchList(view, t, model, results) {
   const { sp, ps, inView, since, now } = model;
@@ -75,15 +76,17 @@ export function inboxList(view, t, model, drag, draw, cx) {
   // changes to an element: a row that moves gets a new id, first drawn where it was, then let go to its place.
   const heightOf = (kind, key) => view.rowH[`${kind}:${key}`] ?? (kind === "slim" || kind === "compact" ? SLIM + STACK : kind === "marker" ? SHELF + STACK : (view.cardH ?? 78) + CARD_GAP);
   // Where each row sits in the list (logical px from its top, padding included): card sections from the top, the
-  // shelves from the bottom once there's room, below the rest when there isn't. While dragging, with the labels,
+  // shelves directly below them. While dragging, with the labels,
   // the gap and the lifted row as the lanes draw them, so a drop goes on from there. The shelves' headers, Show more
   // and Done's empty line move with them (`m:` keys), as T3's list markers do, so nothing slides over them.
+  const trains = trainsSection(view, model, t, now);
   const place = () => {
     const at = new Map(), gapH = plan?.section === "settled" ? SLIM + STACK : cardH + CARD_GAP;
     const put1 = (a, kind, y) => { const h = dragging && plan && a.address === d.from ? 0 : heightOf(kind, a.address); at.set(a.address, { y, h, kind, a }); return h; };
     const mark = (key, y, h = heightOf("marker", key)) => { at.set(key, { y, h, kind: "marker" }); return h; };
     let y = LIST_TOP;
     for (const [section, agents] of [["needsYou", needsYou], ["pinned", pinned], ["done", done]]) {
+      if (section === "pinned") y += view.trainsH;
       if (agents.length || dragging) y += 24;
       for (const a of agents) {
         if (dragging && plan?.gap === a.address) y += gapH;
@@ -93,25 +96,21 @@ export function inboxList(view, t, model, drag, draw, cx) {
       else if (dragging && !agents.length && section === "done") y += 36 + CARD_GAP;
     }
     if (!list.length) y += mark("m:empty", y);
-    const shelf = [];
-    let b = 0;
-    for (const [key, all, drawn] of [["working", work, busyRows], ["idle", idle, idleRows]]) {
-      if (!all.length) continue;
-      shelf.push(["m:" + key, "marker", b]);
-      b += SHELF + STACK;
+    y += SHELF_LEAD;
+    for (const [key, visible, drawn, kind] of [
+      ["working", work.length, busyRows, "compact"],
+      ["idle", idle.length, idleRows, "compact"],
+      ["snoozed", nap.length, napRows, "slim"],
+      ["settled", put.length || (dragging && !busy(lifted)), rows, "slim"],
+    ]) {
+      if (!visible) continue;
+      y += mark("m:" + key, y);
       for (const a of drawn) {
-        shelf.push([a, "compact", b]);
-        if (!(a.address === d?.from && dragging && plan)) b += SLIM + STACK;
+        if (dragging && plan?.gap === a.address) y += gapH;
+        y += put1(a, kind, y);
       }
     }
-    if (nap.length) { shelf.push(["m:snoozed", "marker", b]); b += SHELF + STACK; for (const a of napRows) { shelf.push([a, "slim", b]); b += a.address === d?.from && dragging && plan ? 0 : SLIM + STACK; } }
-    if (put.length || dragging) {
-      shelf.push(["m:settled", "marker", b]); b += SHELF + STACK;
-      for (const a of rows) { if (dragging && plan?.gap === a.address) b += gapH; shelf.push([a, "slim", b]); b += a.address === d?.from && dragging && plan ? 0 : SLIM + STACK; }
-      if (showMore) { shelf.push(["m:more", "marker", b]); b += SLIM; }
-    }
-    const base = Math.max(y, (view.listH ?? 0) - 8 - b);
-    for (const [a, kind, off] of shelf) kind === "marker" ? mark(a, base + off) : put1(a, kind, base + off);
+    if (showMore) mark("m:more", y, SLIM);
     return at;
   };
   {
@@ -137,48 +136,10 @@ export function inboxList(view, t, model, drag, draw, cx) {
     const s = Math.max(0, Math.floor((now - at) / 1000));
     return at + (s < 60 ? s + 1 : (Math.floor(s / 60) + 1) * 60) * 1000;
   }));
-  // T3 shows the undo notice in the sidebar footer's row, so it covers nothing: the layout's footer (t3-chrome) draws it
-  // from shared(KEY.notice). Docked alone, with no footer, it goes over the first shelf's header.
-  const n = view.notice;
-  const footer = (x) => !x?.hidden && ((x?.content?.mod === "t3-chrome" && Boolean(x.content.props?.footer)) || (x?.children ?? []).some(footer));
-  const standaloneNotice = Boolean(n && !footer(layout()));
-  const noticeSummary = standaloneNotice ? `${n.action} ${n.count} agent${n.count === 1 ? "" : "s"},` : "";
-  const noticeUndo = standaloneNotice ? undoLabel("t3-tabs.undo", "delivery-radar.undo") : "";
-  const noteW = (key, sub, pad = 0) => (size, cx) => {
-    const w = Math.max(0, size.width / (Number(settings()?.zoom) || 1) - pad);
-    if (sub === undefined) {
-      if (view[key] === w) return;
-      view[key] = w;
-    } else {
-      const map = (view[key] ??= {});
-      if (map[sub] === w) return;
-      map[sub] = w;
-    }
-    cx.notify();
-  };
-  const summaryW = view.noticeSummaryW?.[noticeSummary], undoW = view.noticeUndoW?.[noticeUndo];
-  const showSummary = !(view.noticeW != null && summaryW > 0 && undoW > 0 && summaryW + 4 + undoW > view.noticeW + 0.5);
-  const notice = standaloneNotice && h_flex().id(`undo-notice-${n.gen}`).absolute().left(0).right(0).top(-24).h(24).px(10).gap(4).items_center()
-    .bg(t.chrome).text_size(11).text_color(t.dim).opacity(n.shown ? 1 : 0).transition("opacity", { duration: 200, easing: "ease-out" })
-    .on_size_change(noteW("noticeW", undefined, 20))
-    .when(showSummary, (el) => el.child(div().id("undo-notice-summary").flex_none().whitespace_nowrap().child(noticeSummary)))
-    // As T3's InlineButton: medium, foreground, underlined on hover.
-    .when(n.live, (el) => el.child(div().id("undo-notice-undo").flex_none().whitespace_nowrap().font_medium().text_color(t.foreground).hover((s) => s.underline())
-      .role("button").accessibility_label(`Undo: ${n.action} ${n.count} agent${n.count === 1 ? "" : "s"}`)
-      .on_size_change(noteW("noticeUndoW", noticeUndo))
-      .on_click((_e, cx) => {
-        cx.stop_propagation();
-        view.undo(cx);
-      })
-      .child(noticeUndo)));
-  const measureSummary = standaloneNotice && div().id(`undo-summary-measure-${noticeSummary}`).absolute().top(0).left(0).h(0).overflow_hidden().whitespace_nowrap()
-    .text_size(11).font_normal().child(noticeSummary).on_size_change(noteW("noticeSummaryW", noticeSummary));
-  const top = inboxTop(view, t, model);
   // Vertical padding lives in child spacers: pt/pb on an overflow_y_scroll container with a flex_1 filler adds pt+pb of spurious scroll in GPUI.
   const body = v_flex().id("inbox-list").relative().flex_1().min_h(0).px(8).overflow_y_scroll()
     .when(Boolean(view.listScroll), (el) => el.track_scroll(view.listScroll))
-    .on_scroll_wheel(() => view.cancelReveal())
-    .on_size_change((size) => { view.listH = size.height / zoom; });
+    .on_scroll_wheel(() => view.cancelReveal());
   // Count actual direct layout children, not just agent rows. Keep the exit layer one child even as ghosts change.
   const indices = new Map();
   let index = 0;
@@ -197,6 +158,7 @@ export function inboxList(view, t, model, drag, draw, cx) {
     add(gap("head-" + section));
     if (section === "done" && dragging && !agents.length && plan?.gap !== "head-done") add(placeholder(section, label));
     addLane(section, agents, card, CARD_GAP, add);
+    if (section === "needsYou" && trains) add(trains);
   }
   // Only a list with nothing in it says so; Done alone being empty stays blank.
   if (list.length === 0) {
@@ -213,11 +175,7 @@ export function inboxList(view, t, model, drag, draw, cx) {
           if (keyboard) focusStop(view, "inbox-scope");
         }).child("Show all spaces"), 4)))));
   }
-  // One native viewport: free space pushes the shelves down, but each shelf row is a direct scroll target.
-  add(div().id("active-rest").min_h(0).flex_1().on_mouse_move((_e, cx) => aim({ section: "done" }, cx)));
-  add(div().id("inbox-shelf-start").relative().flex_none().h(0)
-    .on_size_change(noteW("noticeW", undefined, 20))
-    .when(Boolean(notice), (el) => el.child(notice).child(measureSummary)));
+  add(div().id("inbox-shelf-start").flex_none().h(SHELF_LEAD));
   let firstShelf = true;
   const addShelf = (el, address = null, before = STACK, after = 0) => {
     add(v_flex().flex_none().mt(firstShelf ? 0 : before).mb(after).child(el), address);
@@ -268,7 +226,46 @@ export function inboxList(view, t, model, drag, draw, cx) {
       .child(svg("mods/delivery-radar/icons/chevron-down.svg").size(16).flex_none())
       .child(`Show ${Math.min(MORE, put.length - view.limit)} more`))));
   }
+  add(div().id("active-rest").min_h(0).flex_1().on_mouse_move((_e, cx) => aim({ section: "settled" }, cx)));
   add(div().id("inbox-bottom-pad").flex_none().h(8));
   view.revealDrawn(model.inView, indices);
-  return { top, list: body };
+  return body;
+}
+
+export function inboxNotice(view, t) {
+  const n = view.notice;
+  const footer = (x) => !x?.hidden && ((x?.content?.mod === "t3-chrome" && Boolean(x.content.props?.footer)) || (x?.children ?? []).some(footer));
+  if (!n || footer(layout())) return null;
+  const noticeSummary = `${n.action} ${n.count} agent${n.count === 1 ? "" : "s"},`;
+  const noticeUndo = undoLabel("t3-tabs.undo", "delivery-radar.undo");
+  const noteW = (key, sub, pad = 0) => (size, cx) => {
+    const w = Math.max(0, size.width / (Number(settings()?.zoom) || 1) - pad);
+    if (sub === undefined) {
+      if (view[key] === w) return;
+      view[key] = w;
+    } else {
+      const map = (view[key] ??= {});
+      if (map[sub] === w) return;
+      map[sub] = w;
+    }
+    cx.notify();
+  };
+  const summaryW = view.noticeSummaryW?.[noticeSummary], undoW = view.noticeUndoW?.[noticeUndo];
+  const showSummary = !(view.noticeW != null && summaryW > 0 && undoW > 0 && summaryW + 4 + undoW > view.noticeW + 0.5);
+  const notice = h_flex().id(`undo-notice-${n.gen}`).relative().flex_none().h(28).px(10).gap(4).items_center()
+    .bg(t.chrome).text_size(11).text_color(t.dim).opacity(n.shown ? 1 : 0).transition("opacity", { duration: 200, easing: "ease-out" })
+    .on_size_change(noteW("noticeW", undefined, 20))
+    .when(showSummary, (el) => el.child(div().id("undo-notice-summary").flex_none().whitespace_nowrap().child(noticeSummary)))
+    // As T3's InlineButton: medium, foreground, underlined on hover.
+    .when(n.live, (el) => el.child(div().id("undo-notice-undo").flex_none().whitespace_nowrap().font_medium().text_color(t.foreground).hover((s) => s.underline())
+      .role("button").accessibility_label(`Undo: ${n.action} ${n.count} agent${n.count === 1 ? "" : "s"}`)
+      .on_size_change(noteW("noticeUndoW", noticeUndo))
+      .on_click((_e, cx) => {
+        cx.stop_propagation();
+        view.undo(cx);
+      })
+      .child(noticeUndo)));
+  const measureSummary = div().id(`undo-summary-measure-${noticeSummary}`).absolute().top(0).left(0).h(0).overflow_hidden().whitespace_nowrap()
+    .text_size(11).font_normal().child(noticeSummary).on_size_change(noteW("noticeSummaryW", noticeSummary));
+  return { notice, measureSummary };
 }
