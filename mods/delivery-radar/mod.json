@@ -2,5 +2,23 @@
   "place": "left",
   "size": 300,
   "title": "Delivery Radar",
-  "focusable": true
+  "focusable": true,
+  "palette": [
+    {
+      "title": "Delivery Radar: Overview",
+      "command": "delivery-radar.overview"
+    },
+    {
+      "title": "Delivery Radar: Delivery",
+      "command": "delivery-radar.delivery"
+    },
+    {
+      "title": "Delivery Radar: Settings",
+      "command": "delivery-radar.settings"
+    },
+    {
+      "title": "Delivery Radar: Refresh",
+      "command": "delivery-radar.refresh"
+    }
+  ]
 }

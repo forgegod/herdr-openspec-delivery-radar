@@ -346,3 +346,195 @@ test("switching away during motion ignores pending animation timers", () => {
   assert.equal(f.mod.motion, null);
   assert.ok(find(f.tree, "delivery-board"));
 });
+
+function measureRail(f, width, zoom = 1) {
+  f.event("delivery-radar-root", "on_size_change", { width: width * zoom, height: 220 * zoom });
+  f.render();
+}
+
+function configureRail(f) {
+  const local = f.mod.delivery.hosts.get(null);
+  local.prefs.roots = ["/demo"];
+  local.enabled = true;
+  local.discoveryAt = local.snapshotAt = Infinity;
+  local.snapshot = fleetData("running");
+  return local;
+}
+
+test("rail follows measured logical width, theme, strip totals and disabled states", () => {
+  const theme = { blocked: "blocked", working: "work", accent: "accent", dim: "dim" };
+  const f = fixture({ theme: () => theme, settings: () => ({ zoom: 1.25 }) });
+  const cell = key => find(f.tree, "rail-" + key);
+  assert.ok(find(f.render(), "cockpit-bar"));
+  for (const w of [44, 160, 76, 159, 160, 44]) {
+    measureRail(f, w, 1.25);
+    assert.equal(Boolean(find(f.tree, "cockpit-bar")), w >= 160);
+    assert.equal(Boolean(cell("needs")), w < 160);
+  }
+  assert.deepEqual(texts(f.tree), ["0", "0"]);
+  assert.equal(cell("needs").handlers.on_click, undefined);
+  assert.equal(cell("working").style.text_color[0], "dim");
+  f.add("A", "blocked"); f.add("B", "working");
+  const local = configureRail(f);
+  f.render();
+  assert.deepEqual(texts(f.tree), ["1", "1", "1", "7+"]);
+  for (const [key, color] of [["needs", "blocked"], ["working", "work"], ["trains", "work"], ["intake", "accent"]]) {
+    const n = cell(key);
+    assert.deepEqual(n.style.size, [36]);
+    assert.deepEqual(n.items[1].style.text_size, [11]);
+    assert.match(n.items[0].kind, /\.svg$/);
+    assert.deepEqual(n.style.text_color, [color]);
+    assert.ok(n.handlers.on_click);
+    assert.ok(n.style.accessibility_label[0].includes(texts(n)[0]));
+  }
+  f.event("rail-intake", "on_click");
+  assert.equal(f.mod.cockpit.view, "delivery");
+  local.snapshot = null; f.render();
+  assert.deepEqual(texts(f.tree), ["1", "1", "0", "—"]);
+  assert.equal(cell("intake").handlers.on_click, undefined);
+});
+
+for (const [key, label] of [
+  ["needs", "Needs you 1 · Show first agent"],
+  ["working", "Working 0 · None"],
+  ["intake", "Intake — · Count unavailable"],
+]) test("rail hover shows " + label, () => {
+  const f = fixture();
+  f.add("A", "blocked");
+  configureRail(f).snapshot = null;
+  f.render(); measureRail(f, 44);
+  const id = "rail-" + key;
+  const body = () => kit.walk(f.tree).find(n => n.key?.startsWith("tip-body-" + id + "-"));
+  find(f.tree, id).handlers.on_hover(true, f.cx);
+  find(f.tree, "tip-over-" + id).handlers.on_hover(true, f.cx);
+  f.render(f.now + 149);
+  assert.equal(body(), undefined);
+  f.render(f.now + 1);
+  assert.deepEqual(texts(body()), [label]);
+  // The popup fades in after Herdr reports its first layout.
+  f.event(body().key, "on_size_change");
+  f.render();
+  assert.deepEqual(body().style.opacity, [1]);
+});
+
+test("folded query and Delivery keep publishing, Settle and Undo without body work", async () => {
+  const f = fixture();
+  f.add("A").focused = true; f.flush(); f.render(); measureRail(f, 44);
+  await f.command("delivery-radar.delivery");
+  f.add("B", "working"); f.render();
+  assert.deepEqual(f.order, ["A", "B"]);
+  f.mod.inline.query = "A";
+  f.add("C", "blocked"); f.render();
+  assert.deepEqual(f.order, ["C", "A", "B"]);
+  assert.equal(f.state["delivery-radar.rows"].order[0], "C");
+  for (const id of ["inbox-list", "inbox-search-field", "inbox-search-results", "delivery-board", "card-A"]) assert.equal(find(f.tree, id), null);
+  assert.equal(f.tree.handlers.on_mouse_move, undefined);
+  assert.equal(f.mod.clockAt, Infinity);
+  assert.equal(f.mod.deliveryClocks.length, 0);
+  await f.command("delivery-radar.settle"); f.render();
+  assert.match(find(f.tree, "rail-undo").items[0].kind, /undo.svg$/);
+  f.event("rail-undo", "on_click"); f.render();
+  assert.equal(f.mod.pending.settled.A, "");
+  assert.equal(find(f.tree, "rail-undo"), null);
+});
+
+for (const key of ["needs", "working"]) test("rail reveals a different " + key + " agent and restores wide keyboard focus", async () => {
+  const layout = Object.freeze({ id: "sidebar" });
+  const f = fixture({ layout: () => layout });
+  f.add("A").focused = true; f.add("B", key === "needs" ? "blocked" : "working");
+  f.flush(); f.render(); measureRail(f, 320); measureRail(f, 44);
+  await f.command("delivery-radar.focus"); f.render();
+  f.context.focusStop(f.mod, "rail-" + key);
+  f.event("rail-" + key, "on_key_down", { keystroke: "enter" });
+  // Herdr delivers the focused button's click on release.
+  f.event("rail-" + key, "on_click");
+  assert.deepEqual(kit.plain(f.calls), [["layout.resize", { id: "sidebar", px: 320 }]]);
+  f.render(); measureRail(f, 320); f.render();
+  assert.equal(f.context.onStop(f.mod), "inbox-search");
+  assert.equal(f.reveals.length, 1);
+  assert.ok(find(inboxChildren(f.tree)[f.reveals[0]], "card-B"));
+  if (key === "working") assert.equal(f.mod.workOpen, true);
+});
+
+test("rail explicit reveal respects hover, wheel, hidden sidebar and Lists", () => {
+  for (const cancel of ["hover", "wheel", "hidden", "lists"]) {
+    const f = fixture();
+    f.add("A").focused = true; f.add("B", "blocked");
+    f.render(); measureRail(f, 44); f.event("rail-needs", "on_click");
+    assert.equal(f.calls[0][1].px, 300);
+    if (cancel === "hidden") f.hidden = true;
+    if (cancel === "lists") f.mode = "lists";
+    if (cancel === "hover") f.mod.hovered = "B";
+    if (cancel === "wheel") {
+      f.tree.handlers.on_size_change({ width: 300, height: 400 }, f.cx);
+      f.tree = f.mod.render(f.cx);
+      f.event("inbox-list", "on_scroll_wheel");
+    } else measureRail(f, 300);
+    f.render();
+    assert.equal(f.reveals?.length ?? 0, 0, cancel);
+  }
+});
+
+test("rail focus follows visible stops and palette navigation leaves width alone", async () => {
+  const overlays = [];
+  const f = fixture({ openOverlay: spec => overlays.push(spec), layout: () => ({}) });
+  f.add("A").focused = true; f.add("B", "blocked"); f.flush(); f.render();
+  await f.command("delivery-radar.focus"); f.render();
+  const active = () => f.context.onStop(f.mod);
+  for (const id of ["card-A", "inbox-search"]) {
+    f.context.focusStop(f.mod, id);
+    if (id === "inbox-search") f.mod.inlineInput.heard.focus({}, f.cx);
+    measureRail(f, 76);
+    assert.equal(active(), "rail-needs");
+    f.mod.inlineInput.heard.blur({}, f.cx);
+    measureRail(f, 160);
+    assert.equal(active(), "inbox-search");
+  }
+  measureRail(f, 44);
+  f.mod.fs.last = "card-A";
+  await f.command("delivery-radar.focus"); f.render();
+  assert.equal(active(), "rail-needs");
+  f.context.focusStop(f.mod, "rail-working");
+  await f.command("delivery-radar.settings"); f.render();
+  assert.equal(overlays.length, 1);
+  assert.equal(active(), "rail-working");
+  await f.command("delivery-radar.settle"); f.render();
+  f.context.focusStop(f.mod, "rail-undo"); f.render(f.now + 5001); f.render();
+  assert.equal(active(), "rail-needs");
+  for (const name of ["delivery", "overview"]) {
+    await f.command("delivery-radar." + name); f.render();
+    assert.ok(find(f.tree, "rail-needs"));
+    measureRail(f, 300);
+    assert.ok(find(f.tree, name === "delivery" ? "delivery-board" : "inbox-list"));
+    measureRail(f, 44);
+  }
+  configureRail(f); f.render(); f.event("rail-trains", "on_click");
+  assert.equal(f.mod.cockpit.view, "delivery");
+  assert.equal(f.calls.some(([name]) => name.startsWith("layout.")), false);
+});
+
+test("folding while typing preserves search until explicit rail navigation", () => {
+  const f = fixture();
+  f.add("A", "blocked");
+  f.mod.inlineInput.set_value("A");
+  f.mod.changeInline(f.cx);
+  f.mod.inlineInput.heard.focus({}, f.cx);
+  f.render(); measureRail(f, 44);
+  assert.equal(f.context.onStop(f.mod), "rail-needs");
+  assert.equal(f.mod.inline.query, "A");
+  f.mod.inlineInput.heard.blur({}, f.cx);
+  f.event("rail-needs", "on_click");
+  measureRail(f, 300);
+  assert.equal(f.mod.inline.query, "");
+  assert.ok(find(f.tree, "card-A"));
+});
+
+test("manifest advertises exactly the four cockpit commands", () => {
+  const manifest = require("./mod.json");
+  assert.deepEqual(manifest, {
+    place: "left", size: 300, title: "Delivery Radar", focusable: true,
+    palette: ["Overview", "Delivery", "Settings", "Refresh"].map(name => ({
+      title: "Delivery Radar: " + name, command: "delivery-radar." + name.toLowerCase(),
+    })),
+  });
+});

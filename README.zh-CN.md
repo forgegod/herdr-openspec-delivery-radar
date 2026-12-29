@@ -2,13 +2,23 @@
 
 [English](README.md) · 中文
 
-Herdr App 的侧栏 mod，带 [T3 Code](https://github.com/pingdotgg/t3code) 式 Settle：需要你处理的 agent 以卡片形式留在上方；处理完的手动 Settle，收进底部安静的列表；有新工作时自动回来。
+在 Herdr App 侧栏中，打开 **Overview**，先处理 **Needs you** 中受阻的 agent，再查看 **Trains** 和 **Working**。用 Search 查找 agent，按 Enter 打开。完成后可用 Settle 将它收起，有新工作时它会自动回到列表。
 
-![Delivery Radar](preview.png)
+![Delivery Radar 概览，含受阻的 agent、运行中的列车和工作区](preview.png)
 
-Delivery Radar 基于 [JinJieBeWater/herdr-t3-inbox](https://github.com/JinJieBeWater/herdr-t3-inbox)，沿用 [Apache-2.0](LICENSE) 许可证。
+本项目是 [JinJieBeWater/herdr-t3-inbox](https://github.com/JinJieBeWater/herdr-t3-inbox) 的分支，采用 [Apache-2.0](LICENSE) 许可证。Settle 的设计灵感来自 [T3 Code](https://github.com/pingdotgg/t3code)。改动见 [NOTICE](NOTICE)。
 
-在 Search 输入名字即可查找 agent。点击结果，或用 ↑、↓ 选择后按 Enter 打开。
+## 查看交付进度
+
+在目标主机安装 `delivery-wiki`。打开 **Settings**，用 **Search path** 添加搜索目录，用 **Search filter** 和 **Search depth** 限定范围。找不到命令时，在 **CLI tool** 指定可执行文件。点击 **Save and refresh**。
+
+在 **Delivery** 展开知识库，查看 **Wave**（当前波次）、**Waves left**（剩余波次）、**Time left**（剩余时间）、**Day** 和 **Week** 预算，以及 **Intake** 待处理总量。侧栏只读调用 `delivery-wiki fleet-status --json`，不会写入知识库或控制列车。
+
+## 折叠侧栏与命令面板
+
+宽度低于 160 个逻辑像素时，侧栏显示图标和数量。点击 **Needs you** 或 **Working** 可定位到该组的第一个 agent。配置搜索目录后，点击 **Trains** 或 **Intake** 可进入 **Delivery**。零值和未知值（—）不可点击，带 + 的正数表示已知下限。可撤销时会出现 **Undo**。点击有效按钮会恢复上次展开的宽度，首次默认为 300 像素。键盘从第一个按钮开始，展开后焦点转到 Search。折叠时仍可使用 `agent.next` 和 Settle。
+
+在命令面板搜索 **Delivery Radar: Overview**、**Delivery Radar: Delivery**、**Delivery Radar: Settings** 或 **Delivery Radar: Refresh**。前两项会记住所选视图，侧栏保持折叠，手动展开后即可查看。这四项没有默认快捷键。可在 `keys.json` 的 `global` 中自行添加未占用的组合，例如 `"ctrl-alt-o": "delivery-radar.overview"`。其余命令为 `delivery-radar.delivery`、`delivery-radar.settings` 和 `delivery-radar.refresh`。
 
 ## 安装
 
@@ -16,12 +26,12 @@ Delivery Radar 基于 [JinJieBeWater/herdr-t3-inbox](https://github.com/JinJieBe
 2. 将仓库 `keys.json` 的 `global` 条目合并到配置目录的 `keys.json`。`delivery-radar.settle` 在 Windows 和 Linux 上用 `ctrl-shift-s`，在 macOS 上用 `cmd-shift-s`，可收起或取回当前 agent。
 3. 在配置目录运行 `herdr-app check mods/delivery-radar`（Windows 可用 `herdr-app.exe`），然后重启 Herdr。
 
-更新时先备份本地修改，再覆盖 `mods/delivery-radar/`。从 `t3-inbox` 迁移时，备份并移走旧的独立版，替换 `t3-inbox.settle` 绑定。若保留原版并行使用，请分配不同的快捷键。终端标签会保留，筛选等本地偏好需重新设置。回滚时移走新版并恢复原目录和按键。
+更新时先备份本地修改，再覆盖 `mods/delivery-radar/`。从 `t3-inbox` 迁移时，备份 `keys.json` 并移走旧的独立版，替换 `t3-inbox.settle` 绑定。若保留原版并行使用，请分配不同的快捷键。终端标签会保留，筛选等本地偏好需重新设置。回滚时移走新版并恢复原目录和按键，然后重启 Herdr。
 
 ## 它会运行什么
 
 - Settle、取消 Settle，或新工作让 agent 自动回来时，运行 `hc label <agent> settled=<ms>:<turn>`。
 - Snooze 或唤醒 agent 时，运行 `hc label <agent> snoozed=<ms>`。
 - Windows 原生版以及 Linux、macOS、直接运行 Herdr 的 WSL2 在主目录内用 `fs/promises` 读取图标，用 `readTextFile` 读取页面。可选的 `git rev-parse --show-toplevel` 用于定位仓库，失败时使用当前目录。
-- Windows 的 WSL 模式（如发行版中的 `/home/…`）、SSH 及命名的 WSL2 机器在目标环境运行 `sh` 和 `base64`。本地 POSIX 读取主目录外的文件被拒时也尝试此方式。Windows 原生版被拒或工具不可用时显示首字母或文件夹。图标缓存在应用目录的 `cache/t3-icons/`。
+- Windows 的 WSL 模式、SSH 及命名的 WSL2 机器在目标环境运行 `sh` 和 `base64`。本地 POSIX 读取主目录外的文件被拒时也尝试此方式。Windows 原生版被拒或工具不可用时显示首字母或文件夹。图标缓存在应用目录的 `cache/t3-icons/`。
 - 布局可通过 `delivery-radar.rows` 读取行顺序，原版 Inbox 的行和图标状态独立。详见 [使用说明](RECIPE.zh-CN.md)。
