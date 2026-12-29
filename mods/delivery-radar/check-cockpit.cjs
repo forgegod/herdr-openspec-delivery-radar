@@ -164,6 +164,27 @@ test("keyboard focus survives cockpit clicks and follows disappearing stops to S
   checkFocus("inbox-search");
 });
 
+test("view commands preserve top control focus during a query", async () => {
+  const f = fixture();
+  f.flush(); await f.command("delivery-radar.focus");
+  f.mod.inlineInput.set_value("A"); f.mod.changeInline(f.cx); f.render();
+  for (const [id, view] of [["inbox-new-space", "delivery"], ["inbox-new-tab", "overview"]]) {
+    f.context.focusStop(f.mod, id);
+    await f.command("delivery-radar." + view);
+    f.render();
+    assert.equal(f.context.onStop(f.mod), id);
+  }
+});
+
+test("view commands leave keyboard focus inside the inline search input", async () => {
+  const f = fixture();
+  f.flush(); await f.command("delivery-radar.focus"); f.render();
+  f.held = null;
+  f.mod.inlineInput.heard.focus({}, f.cx);
+  await f.command("delivery-radar.delivery");
+  assert.equal(f.context.onStop(f.mod), null);
+});
+
 test("view commands persist validated choices, preserve publication and restore focus and reveal", async () => {
   const f = fixture(), key = "cockpit.preferences";
   const defaults = { view: "overview", trains: "active", sort: "attention", cadence: "standard" };

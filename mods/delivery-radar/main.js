@@ -171,7 +171,7 @@ export default class Inbox extends View {
     this.hovered = this.details = this.detailsOut = this.napMenu = this.hot = null;
     this.drag = this.sweep = this.back = this.landed = this.motion = null;
     view.fs.last = null;
-    if (view.fs.keyboard && !cockpitStopVisible(this, active)) focusStop(this, "inbox-search");
+    if (view.fs.keyboard && !this.inlineFocused && !cockpitStopVisible(this, active)) focusStop(this, "inbox-search");
     this.clockAt = Infinity;
     this.deliveryClocks = [];
     if (this.editing) this.editing.editor = null;

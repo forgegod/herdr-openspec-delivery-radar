@@ -10,7 +10,7 @@ const showStrip = view => !(view.height < 240);
 const configuredHosts = view => [...view.delivery.hosts.values()].filter(s => s.prefs.roots.length);
 
 export function cockpitStopVisible(view, id) {
-  if (id === "inbox-search" || id === "inbox-scope") return true;
+  if (["inbox-search", "inbox-scope", "inbox-new-space", "inbox-new-tab"].includes(id)) return true;
   if (view.inline.query) return id === "inbox-search-clear";
   if (id === "cockpit-setup") return showStrip(view) && !configuredHosts(view).length;
   return ["cockpit-overview", "cockpit-delivery", "cockpit-settings", "cockpit-refresh"].includes(id);
