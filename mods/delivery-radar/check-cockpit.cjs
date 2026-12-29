@@ -79,16 +79,16 @@ test("bar controls, refresh eligibility, status values, theme colors and respons
   f.event("cockpit-refresh", "on_hover");
   f.event("tip-over-cockpit-refresh", "on_hover"); f.render(f.now + 160);
   assert.ok(texts(f.tree).includes("Choose folders in Settings first"));
+  const overlays = [], inputs = f.inputs;
+  f.context.openOverlay = spec => overlays.push(spec);
   f.event("cockpit-setup", "on_click"); f.render();
-  assert.equal(f.mod.editing.host, null);
-  const inputs = f.inputs;
-  const form = find(f.render(), "delivery-settings");
-  assert.ok(form.style.flex_1 && form.style.overflow_y_scroll);
-  assert.equal(form.style.max_h, undefined);
-  assert.equal(f.inputs, inputs);
-  f.event("delivery-local-settings", "on_click"); f.render();
   f.event("cockpit-settings", "on_click");
-  assert.equal(f.mod.editing.host, null);
+  assert.equal(overlays.length, 2);
+  for (const spec of overlays) {
+    assert.equal(spec.kind, "dialog");
+    assert.equal(spec.props.cockpitSettings.host, null);
+  }
+  assert.equal(f.inputs, inputs);
   f.mod.selectView("overview", f.cx);
   f.add("A", "blocked"); f.add("B", "working");
   const client = f.mod.delivery, local = client.hosts.get(null), remote = client.hosts.get("KVM");
@@ -148,13 +148,16 @@ test("keyboard focus survives cockpit clicks and follows disappearing stops to S
     for (const key of ["overview", "delivery", "settings"])
       assert.deepEqual(find(f.tree, "cockpit-" + key).style.tab_index, [0]);
   };
+  let overlay;
+  f.context.openOverlay = spec => { overlay = spec; };
   for (const id of ["cockpit-delivery", "cockpit-settings", "cockpit-overview", "cockpit-setup"]) {
     f.context.focusStop(f.mod, id);
     f.event(id, "on_click");
     checkFocus(id);
   }
-  f.mod.editing.editor.root.set_value("/roots");
-  f.event("delivery-local-save", "on_click");
+  const { hosts, cockpit } = overlay.props.cockpitSettings;
+  hosts[0].prefs.roots = ["/roots"];
+  await f.command("delivery-radar.save-settings:" + encodeURIComponent(JSON.stringify({ hosts, cockpit })));
   checkFocus("inbox-search");
   assert.equal(find(f.tree, "cockpit-setup"), null);
 

@@ -4,9 +4,10 @@
 import { deliveryClient, deliveryVisible } from "./delivery-client.js";
 import { deliveryLinks } from "./delivery-model.js";
 import { deliveryBoard } from "./delivery-board.js";
-import { drawDeliverySettings } from "./delivery-settings.js";
+import { initSettings, settingsDialog } from "./settings-dialog.js";
+import { openSettings, settingsProblem, deliveryPreferences } from "./delivery-settings.js";
 import { cockpitFrame, cockpitStopVisible } from "./cockpit.js";
-import { cockpitPreferences, saveCockpit } from "./cockpit-prefs.js";
+import { cockpitPreferences, displayPreferences, saveCockpit } from "./cockpit-prefs.js";
 import { View } from "gpui-kit";
 import { v_flex, InputState, ScrollHandle } from "gpui-base";
 import { checking, agents, terminals, panes, spaces, focused, theme, shared, setShared, setAgentOrder, props, nextCommand, settings, layout, window } from "herdr";
@@ -48,8 +49,9 @@ export default class Inbox extends View {
     this.listScroll?.release();
     this.searchScroll?.release();
     this.boardScroll?.release();
-    this.settingsScroll?.release();
-    this.boardScroll = this.settingsScroll = null;
+    /** @type {any} */ (this).settingsScroll?.release();
+    /** @type {any} */ (this).machineScroll?.release();
+    this.boardScroll = null;
     this.listScroll = null;
     this.searchScroll = null;
     stopsEnd(this);
@@ -57,19 +59,18 @@ export default class Inbox extends View {
 
   init(_props, cx) {
     if (!checking() && props()?.customSnooze) return initCustom(this, cx);
+    if (!checking() && props()?.cockpitSettings) return initSettings(this, cx);
     stopsInit(this, cx);
     this.worktrees = inboxWorktrees();
-    this.delivery = deliveryClient();
-    this.delivery.sync(cx);
     this.cockpit = cockpitPreferences();
+    this.delivery = deliveryClient(this.cockpit.cadence);
+    this.delivery.sync(cx);
     this.boardScroll = ScrollHandle.new();
-    this.settingsScroll = ScrollHandle.new();
     this.listScroll = ScrollHandle.new();
     this.searchScroll = ScrollHandle.new();
     // A menu of its own holds the keyboard off every stop for as long as it's open, and gives it back to the one it opened from.
     // Only while the keyboard's really in it: one left open as the Inbox hid would hold the mode with the keyboard back in the terminal.
-    /** @type {any} */ (this).fs.hold = () => (this.napMenu && this.napKeys.is_focused()) || (this.scopeOpen && this.searching) || this.inlineFocused
-      || [...this.delivery.hosts.values()].some(state => state.editor?.focused);
+    /** @type {any} */ (this).fs.hold = () => (this.napMenu && this.napKeys.is_focused()) || (this.scopeOpen && this.searching) || this.inlineFocused;
     // Each agent's last state, when we saw it set going or come back (ms; 0: before we were watching), the turns
     // it had ended then, and for one that just stopped, when its run started.
     this.changed = readLocal("changes", {});
@@ -127,7 +128,7 @@ export default class Inbox extends View {
         else this.agentOrder = null;
       }
       const now = Date.now();
-      if (!this.editing && !this.inline?.query && deliveryVisible(parts, win)
+      if (!this.inline?.query && deliveryVisible(parts, win)
         && this.deliveryClocks?.some(({ next, state, wiki }) =>
           next <= now && (this.cockpit.view === "overview" || (!state.prefs.collapsed && !state.folded.has(wiki.vault))))) {
         this.deliveryClocks = [];
@@ -137,7 +138,7 @@ export default class Inbox extends View {
     });
     // The cards' times (5m, 2h) move on by the minute, as T3's do.
     cx.timer.every(60000, (cx) => {
-      if (this.cockpit.view === "overview" && !this.inline.query && !this.editing && inboxVisible()) cx.notify();
+      if (this.cockpit.view === "overview" && !this.inline.query && inboxVisible()) cx.notify();
     });
     // `delivery-radar.settle`: the settle key standalone (keys.json); the layout binds `t3-tabs.settle`, which the tab bar handles even when hidden.
     // `delivery-radar.custom-snooze:<address>:<wake ms>`: the Custom dialog, a copy of this mod with no loop of its own.
@@ -146,6 +147,11 @@ export default class Inbox extends View {
       for (;;) {
         const command = await nextCommand();
         if (command === "overview" || command === "delivery") this.selectView(command, cx);
+        else if (command === "settings") openSettings(this, null, cx);
+        else if (command === "refresh") {
+          for (const state of this.delivery.hosts.values())
+            if (state.online && state.prefs.roots.length) this.delivery.refresh(state.host, cx);
+        } else if (command.startsWith("save-settings:")) this.applySettings(command.slice("save-settings:".length), cx);
         else if (command === "settle") this.settleKey(cx);
         else if (command.startsWith("custom-snooze:")) this.customSnooze(command.slice("custom-snooze:".length), cx);
         else if (command === "undo") await this.undo(cx);
@@ -158,6 +164,27 @@ export default class Inbox extends View {
         cx.notify();
       }
     });
+  }
+
+  applySettings(encoded, cx) {
+    let result;
+    try { result = JSON.parse(decodeURIComponent(encoded)); } catch { return; }
+    if (!Array.isArray(result?.hosts) || !result.hosts.length) return;
+    const display = displayPreferences(result.cockpit);
+    if (!display) return;
+    const client = this.delivery, updates = new Map();
+    for (const entry of result.hosts) {
+      const state = client.hosts.get(entry?.host);
+      if (!state || updates.has(state) || settingsProblem(entry.host, entry.prefs)) return;
+      updates.set(state, deliveryPreferences({ ...entry.prefs, collapsed: state.prefs.collapsed }));
+    }
+    this.cockpit = saveCockpit({ ...this.cockpit, ...display });
+    client.setCadence(display.cadence);
+    for (const [state, prefs] of updates) {
+      if (JSON.stringify(prefs) !== JSON.stringify(state.prefs)) client.configure(state.host, prefs, cx);
+      else if (state.online && prefs.roots.length) client.refresh(state.host, cx);
+    }
+    this.clearBody();
   }
 
   clearBody() {
@@ -174,8 +201,6 @@ export default class Inbox extends View {
     if (view.fs.keyboard && !this.inlineFocused && !cockpitStopVisible(this, active)) focusStop(this, "inbox-search");
     this.clockAt = Infinity;
     this.deliveryClocks = [];
-    if (this.editing) this.editing.editor = null;
-    this.editing = null;
   }
 
   selectView(name, cx) {
@@ -361,7 +386,7 @@ export default class Inbox extends View {
       const a = every.find((x) => x.address === inView);
       if (a && !this.scope.includes(a.space)) { this.scope = []; localStorage.setItem("scope", "[]"); this.limit = FIRST; }
     }
-    if (!visible || (!searching && (this.editing || this.cockpit.view === "delivery"))) this.cancelReveal();
+    if (!visible || (!searching && this.cockpit.view === "delivery")) this.cancelReveal();
     else if (normalRoute) this.requestReveal(inView === this.hovered ? null : inView, cx);
     this.inView = inView;
     // A space that's gone reads as all; its id stays stored, so the scope returns with it.
@@ -449,6 +474,7 @@ export default class Inbox extends View {
 
   render(cx) {
     if (!checking() && props()?.customSnooze) return customView(this);
+    if (!checking() && props()?.cockpitSettings) return settingsDialog(this);
     this.delivery.sync(cx);
     const t = theme(), zoom = Number(settings()?.zoom) || 1;
     const model = this.compute(cx, false), { leading: cards, ordered, napRows, inView, inboxMode } = model;
@@ -462,7 +488,7 @@ export default class Inbox extends View {
     let drawn = new Set();
     const { query } = this.inline;
     this.deliveryClocks = [];
-    const overview = !query && !this.editing && this.cockpit.view === "overview";
+    const overview = !query && this.cockpit.view === "overview";
     if (!overview) {
       this.clockAt = Infinity;
       this.worktrees.frame().flush(cx);
@@ -481,8 +507,7 @@ export default class Inbox extends View {
       tree.child(inboxTop(this, t, model));
       cockpitFrame(this, tree, model, t);
       model.deliveryLinks = deliveryLinks(this.delivery.hosts, model);
-      if (this.editing) tree.child(drawDeliverySettings(this, t));
-      else if (!overview) tree.child(deliveryBoard(this, model, t, model.now));
+      if (!overview) tree.child(deliveryBoard(this, model, t, model.now));
       else {
         const actions = inboxActions(this, model), drag = inboxDrag(this, t, model, actions);
         this.publishRows(inboxMode, cards, [...napRows, ...drag.rows], inView, ordered);

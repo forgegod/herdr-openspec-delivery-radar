@@ -1,6 +1,5 @@
 import { div } from "gpui-kit";
-import { Input, InputState, h_flex, v_flex } from "gpui-base";
-import { pickFolder, settings, window } from "herdr";
+import { checking, openOverlay, settings, window } from "herdr";
 import { readLocal } from "./store.js";
 
 const preferenceKey = host => "delivery.preferences." + JSON.stringify(host);
@@ -32,70 +31,51 @@ export function deliveryButton(id, label, click) {
     .px(4).on_click(click).child(label);
 }
 
-export function deliveryEditor(prefs) {
-  const input = value => InputState.new({ value: String(value) });
-  const editor = { ...prefs, focused: null, root: input(""), filter: input(prefs.filter),
-    maxDepth: input(prefs.maxDepth), cliPath: input(prefs.cliPath) };
-  for (const field of [editor.root, editor.filter, editor.maxDepth, editor.cliPath]) {
-    field.on("focus", () => { editor.focused = field; });
-    field.on("blur", () => { if (editor.focused === field) editor.focused = null; });
+export function localWSL(host) {
+  return host === null && window()?.platform === "windows" && Boolean(settings()?.wsl);
+}
+
+export function pathProblem(host, path) {
+  if (!cleanText(path)) return "Enter a folder path on one line.";
+  if (localWSL(host) && /^(?:[a-z]:|[\\/]{2})/i.test(path.trim()))
+    return "Use a Linux mount path such as /mnt/c/work inside WSL.";
+}
+
+export function settingsProblem(host, prefs) {
+  if (!Array.isArray(prefs?.roots)) return ["root", "Enter a list of folders."];
+  for (const root of prefs.roots) {
+    const error = pathProblem(host, root);
+    if (error) return ["root", error];
   }
-  return editor;
+  const filter = cleanText(prefs.filter);
+  if (!filter || filter.length > 256 || /[\\/]/.test(filter))
+    return ["filter", "Enter a name pattern of 1–256 characters without slashes."];
+  if (!Number.isInteger(prefs.maxDepth) || prefs.maxDepth < 0 || prefs.maxDepth > 64)
+    return ["maxDepth", "Enter a whole number from 0 to 64."];
+  const cli = cleanText(prefs.cliPath);
+  const pathError = cli && pathProblem(host, cli);
+  if (pathError) return ["cliPath", pathError];
+  if (!cli || /^-|\s--?[A-Za-z][\w-]*(?:[=\s].*)?$/.test(cli) || (/\s/.test(cli) && !/^(?:[a-z]:[\\/]|[\\/])/i.test(cli)))
+    return ["cliPath", "Enter the command or its full path without arguments."];
+}
+
+function machineStatus(state) {
+  if (!state.online) return "Offline";
+  if (state.busy) return "Checking for wikis…";
+  if (state.error) return state.error.split(/[\r\n]/)[0];
+  if (!state.snapshot) return state.prefs.roots.length ? "Not checked yet" : "No folders selected";
+  const count = state.snapshot.wikis.length;
+  const minutes = Math.max(0, Math.floor((Date.now() - state.snapshot.received_at_ms) / 60000));
+  return count + (count === 1 ? " wiki" : " wikis") + " · Updated " + (minutes ? minutes + " min ago" : "just now");
 }
 
 export function openSettings(view, host, cx) {
-  if (view.editing?.host === host) return;
+  if (checking()) return;
   view.clearBody();
-  const state = view.delivery.hosts.get(host);
-  state.editor = deliveryEditor(state.prefs);
-  view.editing = state;
+  const hosts = [...view.delivery.hosts.values()].map(state => ({
+    host: state.host, prefs: deliveryPreferences(state.prefs), online: state.online, status: machineStatus(state),
+  }));
+  openOverlay({ mod: "delivery-radar", kind: "dialog", frame: "none", width: 480,
+    props: { cockpitSettings: { host, hosts, cockpit: { ...view.cockpit } } } });
   cx.notify();
-}
-
-export function drawDeliverySettings(view, t) {
-  const state = view.editing, client = view.delivery;
-  const id = "delivery-" + (state.host === null ? "local" : "remote-" + state.host);
-  const panel = v_flex().id("delivery-settings").flex_1().min_h(0).px(8).text_size(12).text_color(t.foreground)
-    .overflow_y_scroll().track_scroll(view.settingsScroll);
-  panel.child(h_flex().h(32).flex_none().items_center()
-    .child(div().flex_1().min_w(0).truncate().child(state.host ?? "This computer"))
-    .child(deliveryButton(id + "-settings", "Cancel", (_, cx) => view.selectView(view.cockpit.view, cx))));
-  const { host, editor } = state;
-  const wsl = window()?.platform === "windows" && settings()?.wsl;
-  const line = () => h_flex().flex_none().items_center().gap(4).h(28);
-  const field = key => Input.new(editor[key]).id(id + "-" + key).flex_1().min_w(0).h_full();
-  const add = () => {
-    editor.roots = deliveryPreferences({ roots: [...editor.roots, editor.root.value()] }).roots;
-    editor.root.set_value("");
-  };
-  editor.roots.forEach((root, i) => panel.child(line()
-    .child(div().flex_1().min_w(0).truncate().tooltip(root).child(root))
-    .child(deliveryButton(id + "-remove-" + i, "Remove", (_, cx) => {
-      editor.roots = editor.roots.filter(r => r !== root);
-      cx.notify();
-    }))));
-  const root = line().child(host === null && wsl ? "Distro path" : "Root").child(field("root"))
-    .child(deliveryButton(id + "-add", "Add", (_, cx) => { add(); cx.notify(); }));
-  if (host === null && !wsl && typeof pickFolder === "function") {
-    root.child(deliveryButton(id + "-browse", "Browse", (_, cx) => cx.spawn(async cx => {
-      const path = await pickFolder().catch(() => null);
-      if (path && state.editor === editor) { editor.root.set_value(path); add(); cx.notify(); }
-    })));
-  }
-  panel.child(root);
-  for (const [key, label] of [["filter", "Filter"], ["maxDepth", "Depth (0–64)"], ["cliPath", "CLI path"]])
-    panel.child(line().child(label).child(field(key)));
-  if (editor.error) panel.child(line().child(editor.error));
-  panel.child(line().child(deliveryButton(id + "-save", "Save & Refresh", (_, cx) => {
-    const depth = editor.maxDepth.value().trim(), filter = editor.filter.value().trim();
-    if (!/^\d+$/.test(depth) || Number(depth) > 64) editor.error = "Enter a depth from 0 to 64";
-    else if (!filter || filter.length > 256 || /[\\/]/.test(filter)) editor.error = "Enter a basename filter";
-    else {
-      add();
-      client.configure(host, { ...state.prefs, roots: editor.roots, filter, maxDepth: Number(depth), cliPath: editor.cliPath.value() }, cx);
-      view.selectView(view.cockpit.view, cx);
-    }
-    cx.notify();
-  })));
-  return panel.child(div().flex_none().h(8));
 }

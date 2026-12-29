@@ -40,12 +40,12 @@ function parseFleet(stdout) {
 }
 
 export function deliveryVisible(parts = sidebarParts(layout()), win = window()) {
-  if (checking() || win?.visible === false) return false;
+  if (checking() || win?.visible === false || (win && "minimized" in win && win.minimized)) return false;
   const { rail, stack } = parts;
   return !rail?.hidden && !stack?.hidden && stack?.active !== "lists";
 }
 
-export const missingCli = "CLI not found · Check CLI path in Settings";
+export const missingCli = "delivery-wiki not found · Check the command in Settings";
 
 function deliveryLaunchError(error, command) {
   const message = String(error?.message ?? error);
@@ -53,12 +53,29 @@ function deliveryLaunchError(error, command) {
   return error?.code === "ENOENT" || launch.exec(message)?.[1] === command ? missingCli : message;
 }
 
-export function deliveryClient() {
+const intervals = {
+  standard: { active: 15000, idle: 60000, discovery: 300000, retry: 60000 },
+  relaxed: { active: 60000, idle: 150000, discovery: 900000, retry: 150000 },
+  manual: { active: Infinity, idle: Infinity, discovery: Infinity, retry: Infinity },
+};
+
+export function deliveryClient(cadence = "standard") {
+  let timing = intervals[cadence];
+  function schedule(state) {
+    const active = state.snapshot?.wikis.some(w => w.projects.some(p => ["running", "held"].includes(p.train?.state)));
+    state.snapshotAt = state.checkedAt + (active ? timing.active : timing.idle);
+    // A queued refresh takes precedence over completion of a snapshot.
+    if (state.discoveryAt !== 0) {
+      state.discoveryAt = Math.min(state.discoveredAt + timing.discovery,
+        state.failedAt == null ? Infinity : state.failedAt + timing.retry);
+    }
+  }
+
   const hosts = new Map();
   let closed = false;
   function reset(state, prefs) {
     Object.assign(state, { prefs, snapshot: null, vaults: [], error: null, discoveryAt: 0, snapshotAt: Infinity,
-      folded: new Set(), stale: false });
+      folded: new Set(), stale: false, checkedAt: null, discoveredAt: null, failedAt: null });
   }
 
   function launch(state, cx, discover) {
@@ -72,7 +89,11 @@ export function deliveryClient() {
     cx.spawn(async cx => {
       try {
         if (!current() || !deliveryVisible() || !state.online) return;
-        if (discover) state.discoveryAt = Date.now() + 300_000;
+        if (discover) {
+          state.discoveredAt = Date.now();
+          state.failedAt = null;
+          state.discoveryAt = state.discoveredAt + timing.discovery;
+        }
         let result;
         try {
           result = await exec(prefs.cliPath, args, { on: host, timeout: discover ? DISCOVERY_TIMEOUT_MS : SNAPSHOT_TIMEOUT_MS });
@@ -93,13 +114,13 @@ export function deliveryClient() {
       } catch (error) {
         if (current()) {
           state.error = String(error?.message ?? error);
-          if (discover) state.discoveryAt = Math.min(state.discoveryAt, Date.now() + 60_000);
+          if (discover) state.failedAt = Date.now();
         }
       } finally {
         state.busy = false;
         if (current()) {
-          const active = state.snapshot?.wikis.some(w => w.projects.some(p => ["running", "held"].includes(p.train?.state)));
-          state.snapshotAt = Date.now() + (active ? 15_000 : 60_000);
+          state.checkedAt = Date.now();
+          schedule(state);
         }
         if (!closed) { sync(cx); cx.notify(); }
       }
@@ -126,7 +147,14 @@ export function deliveryClient() {
       state.stale = stale;
       state.online = online;
       const enabled = visible && online && state.prefs.roots.length > 0;
-      if (enabled && !state.enabled) state.snapshotAt = 0;
+      // Reconnecting alone must not restart Manual after a completed check.
+      if (cadence === "manual") {
+        if (visible && !state.visible) {
+          if (state.vaults.length) state.snapshotAt = 0;
+          else state.discoveryAt = 0;
+        }
+      } else if (enabled && !state.enabled) state.snapshotAt = 0;
+      state.visible = visible;
       state.enabled = enabled;
       if (!enabled || state.busy) continue;
       const discover = now >= state.discoveryAt;
@@ -136,6 +164,12 @@ export function deliveryClient() {
 
   return {
     hosts, sync,
+    setCadence(next) {
+      if (next === cadence) return;
+      cadence = next;
+      timing = intervals[next];
+      for (const state of hosts.values()) if (state.checkedAt != null) schedule(state);
+    },
     configure(host, value, cx) {
       const state = hosts.get(host);
       state.generation++;

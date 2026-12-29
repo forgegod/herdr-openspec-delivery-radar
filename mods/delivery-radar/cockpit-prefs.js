@@ -1,7 +1,7 @@
 import { readLocal } from "./store.js";
 
 const cockpitKey = "cockpit.preferences";
-const cockpitOptions = {
+export const cockpitOptions = {
   view: ["overview", "delivery"],
   trains: ["active", "all", "off"],
   sort: ["attention", "name"],
@@ -17,4 +17,10 @@ export function saveCockpit(value) {
   const prefs = cockpitPreferences(value);
   localStorage.setItem(cockpitKey, JSON.stringify(prefs));
   return prefs;
+}
+
+export function displayPreferences(value) {
+  const { trains, sort, cadence } = cockpitPreferences(value);
+  if (value?.trains !== trains || value.sort !== sort || value.cadence !== cadence) return null;
+  return { trains, sort, cadence };
 }
