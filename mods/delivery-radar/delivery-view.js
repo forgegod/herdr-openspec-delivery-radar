@@ -3,6 +3,7 @@ import { h_flex, v_flex } from "gpui-base";
 import { run } from "herdr";
 import { intakeFields, laneFields } from "./delivery-client.js";
 import { deliveryButton, deliveryEditor, drawDeliverySettings, saveDelivery } from "./delivery-settings.js";
+import { drawDeliveryTrain } from "./delivery-train-view.js";
 import { focusAgent } from "./zoom.js";
 import { prepareSpace } from "./space-arrival.js";
 
@@ -12,6 +13,16 @@ function wikiName(wiki) {
 
 export function deliveryReason(diagnostics, vault, project, field) {
   const reason = (key, name) => diagnostics.find(d => d.vault === vault && d.project === key && d.field === name)?.reason;
+  const sources = {
+    train: ["grant", "train", "runner.lock"], paused: ["paused", "grant"], budget: ["budget"],
+  }[field];
+  if (sources) {
+    for (const key of sources) {
+      const own = reason(project, key);
+      if (own) return own;
+    }
+    return reason(project, "records_root") || reason(null, "bindings") || "Unavailable";
+  }
   const linked = field === "pending" ? "held" : field === "held" ? "pending" : null;
   return reason(project, field) || (linked && reason(project, linked))
     || (intakeFields.includes(field) && reason(project, field === "pending_notes" ? "records_root" : "bus"))
@@ -45,8 +56,11 @@ export function deliveryMatch(terminal, space, host, wikis) {
   if (!terminal || terminal.machine !== host || !wikis?.length || (terminal.state && terminal.state !== "live")) return null;
   const label = terminal.labels?.role;
   const explicit = label === "supervisor" || label === "driver";
-  const tokens = (terminal.name ?? "").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(s => s === "supervisor" || s === "driver");
-  const role = explicit ? label : tokens.length === 1 ? tokens[0] : null;
+  const name = (terminal.name ?? "").toLowerCase();
+  const tokens = name.split(/[^\p{L}\p{N}]+/u).filter(s => s === "supervisor" || s === "driver");
+  if (/^sup-./.test(name)) tokens.unshift("supervisor");
+  const inferred = tokens.length === 1 && (tokens[0] === "driver" || /^(supervisor|sup)-./.test(name));
+  const role = explicit ? label : inferred ? tokens[0] : null;
   if (!role) return null;
   const cwd = deliveryPath(terminal.cwd), tab = space?.tabs?.find(t => t.id === terminal.tab);
   const names = [space?.name, tab?.name, tab?.title, terminal.title, terminal.name];
@@ -63,13 +77,15 @@ export function deliveryMatch(terminal, space, host, wikis) {
   const roots = wikis.filter(w => deliveryPath(w.vault) === cwd);
   if (roots.length !== 1) return null;
   const wiki = roots[0];
-  if (wiki.projects.length === 1) return { wiki, project: wiki.projects[0].project, role };
+  if (wiki.projects.length === 1) return { wiki, project: wiki.projects[0].project, role, root: true };
   return role === "supervisor" && wiki.projects.length > 1 ? { wiki, project: null, role } : null;
 }
 
 // Resolve once per frame. A shared root with multiple live Supervisors is ambiguous for both cards and clicks.
 export function deliveryLinks(hosts, model) {
   const links = new Map();
+  // Keep the full set for the button even when ambiguous shared cards are removed below.
+  model.deliverySupervisors = new Map();
   if (![...hosts.values()].some(state => state.snapshot?.wikis.length)) return links;
   const spacesById = new Map(model.sp.map(s => [s.id, s]));
   const agentsByAddress = new Map(model.every.map(a => [a.address, a]));
@@ -85,6 +101,14 @@ export function deliveryLinks(hosts, model) {
     if (!wikis) continue;
     const match = deliveryMatch({ ...terminal, machine, tab: terminal.tab ?? agent?.tab }, space, machine, wikis);
     if (!match) continue;
+    if (match.role === "supervisor") {
+      const tiers = model.deliverySupervisors.get(match.wiki) ?? new Map();
+      const key = match.root ? null : match.project;
+      const addresses = tiers.get(key) ?? [];
+      addresses.push(terminal.address);
+      tiers.set(key, addresses);
+      model.deliverySupervisors.set(match.wiki, tiers);
+    }
     if (!match.project) sharedRoots.set(match.wiki, (sharedRoots.get(match.wiki) ?? 0) + 1);
     links.set(terminal.address, { ...match, machine, space, terminal });
   }
@@ -112,7 +136,23 @@ function deliveryFocus(model, state, wiki, project) {
   return () => { const { id } = spaces[0]; prepareSpace(id); run("space.select", { id }); };
 }
 
-function drawWiki(panel, model, state, wiki, id, t) {
+function supervisorButton(id, tiers, project, fallback, t) {
+  const targets = tiers?.get(project) ?? tiers?.get(null) ?? [];
+  const ambiguous = targets.length > 1;
+  const action = ambiguous ? null : targets.length ? () => focusAgent(targets[0]) : fallback;
+  const tip = ambiguous ? "Multiple live Supervisors match this project"
+    : targets.length ? "Focus the live Supervisor"
+    : fallback ? "No live Supervisor · Select the matching space"
+    : "No live Supervisor or unique matching space on this host";
+  const label = "Focus Supervisor";
+  return div().id(id + "-supervisor").role("button").accessibility_label(label).tooltip(tip)
+    .text_size(11).text_color(action ? t.accent : t.muted).px(4).py(2).child(label)
+    .when(Boolean(action), el => el.cursor_pointer().hover(h => h.underline()))
+    .on_mouse_down("left", (_, cx) => cx.stop_propagation())
+    .on_click((_, cx) => { cx.stop_propagation(); action?.(); });
+}
+
+function drawWiki(view, panel, model, state, wiki, id, t, now) {
   const { diagnostics } = state.snapshot, { folded } = state;
   const total = deliveryIntake(wiki, diagnostics), open = !folded.has(wiki.vault);
   const issues = diagnostics.filter(d => d.vault === wiki.vault)
@@ -126,7 +166,8 @@ function drawWiki(panel, model, state, wiki, id, t) {
   wiki.projects.forEach((p, index) => {
     const intake = deliveryIntake(wiki, diagnostics, [p]);
     const focus = deliveryFocus(model, state, wiki, p.project);
-    const row = v_flex().id(id + "-project-" + index).flex_none().px(6).py(3)
+    const rowId = id + "-project-" + index;
+    const row = v_flex().id(rowId).flex_none().px(6).py(3)
       .when(Boolean(focus), el => el.cursor_pointer().role("button").hover(h => h.bg(t.selected)).on_click(focus))
       .child(div().truncate().tooltip(intake.tooltip).child(p.project + " · Intake " + intake.label));
     for (const fields of [intakeFields, laneFields]) {
@@ -136,12 +177,16 @@ function drawWiki(panel, model, state, wiki, id, t) {
       const details = fields.map((k, i) => labels[i] + " " + (counts[k] ?? deliveryReason(diagnostics, wiki.vault, p.project, k)));
       row.child(div().text_size(11).text_color(t.muted).truncate().tooltip(details.join("\n")).child(values.join("  ")));
     }
+    const next = drawDeliveryTrain(row, p, field => deliveryReason(diagnostics, wiki.vault, p.project, field), now, t);
+    if (next < Infinity) view.deliveryClocks.push({ next, state, wiki });
+    row.child(supervisorButton(rowId, model.deliverySupervisors.get(wiki), p.project, focus, t));
     panel.child(row);
   });
 }
 
 export function deliveryPanel(view, model, t) {
-  const client = view.delivery;
+  const client = view.delivery, now = Date.now();
+  view.deliveryClocks = [];
   const panel = v_flex().id("delivery-wikis").flex_none().max_h(180).overflow_y_scroll()
     .px(8).text_size(12).text_color(t.foreground);
   panel.child(deliveryButton("delivery-toggle", (view.deliveryHidden ? "▸ " : "▾ ") + "Delivery Wikis",
@@ -175,7 +220,7 @@ export function deliveryPanel(view, model, t) {
       if (!snapshot.wikis.some(w => w.vault === d.vault))
         message([d.vault, d.project, d.field, d.reason].filter(Boolean).join(" · "));
     }
-    snapshot.wikis.forEach((wiki, i) => drawWiki(panel, model, state, wiki, id + "-wiki-" + i, t));
+    snapshot.wikis.forEach((wiki, i) => drawWiki(view, panel, model, state, wiki, id + "-wiki-" + i, t, now));
   }
   return panel;
 }

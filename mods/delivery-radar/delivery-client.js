@@ -15,8 +15,20 @@ function parseFleet(stdout) {
   const data = JSON.parse(stdout);
   const name = s => typeof s === "string" && s.trim().length > 0;
   const count = v => v === null || (Number.isSafeInteger(v) && v >= 0);
+  const positive = n => Number.isFinite(n) && n > 0;
+  const amount = n => Number.isFinite(n) && n >= 0;
+  const usage = u => amount(u?.used) && (u.cap === null || positive(u.cap));
+  const signal = s => ["daily", "weekly"].includes(s?.window) && ["usd", "runs"].includes(s.metric)
+    && ["warning", "paused"].includes(s.level) && amount(s.used) && positive(s.cap) && amount(s.percentage);
+  const budget = b => b === null || (typeof b?.paused === "boolean" && Array.isArray(b.signals)
+    && b.signals.every(signal) && usage(b.daily_usd) && usage(b.weekly_usd));
+  const train = t => t === null || (["running", "held", "ready", "crashed", "ended", "idle", "unverified"].includes(t?.state)
+    && (t.reason === null || name(t.reason)) && (t.paused === null || typeof t.paused === "boolean")
+    && count(t.wave) && count(t.waves_remaining)
+    && (t.max_waves === null || (Number.isSafeInteger(t.max_waves) && t.max_waves > 0))
+    && (t.deadline_ms === null || (Number.isSafeInteger(t.deadline_ms) && Math.abs(t.deadline_ms) <= 8.64e15)));
   const validProject = p => name(p?.project) && intakeFields.every(k => count(p.inbox?.[k]))
-    && laneFields.every(k => count(p.lanes?.[k])) && (p.train == null || name(p.train.state));
+    && laneFields.every(k => count(p.lanes?.[k])) && train(p.train) && budget(p.budget);
   const unique = (rows, key) => new Set(rows.map(row => row[key])).size === rows.length;
   const validWiki = w => name(w?.vault) && name(w.alias) && Array.isArray(w.projects)
     && w.projects.every(validProject) && unique(w.projects, "project");
@@ -27,7 +39,7 @@ function parseFleet(stdout) {
   return { ...data, received_at_ms: Date.now() };
 }
 
-function deliveryVisible(parts = sidebarParts(layout()), win = window()) {
+export function deliveryVisible(parts = sidebarParts(layout()), win = window()) {
   if (checking() || win?.visible === false) return false;
   const { rail, stack } = parts;
   return !rail?.hidden && !stack?.hidden && stack?.active !== "lists";

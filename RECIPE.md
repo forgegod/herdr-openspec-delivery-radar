@@ -26,7 +26,13 @@ Use paths as the host sees them. **Browse** uses the local picker when available
 
 Expand a wiki to see each project's **Now**, **Next**, **Later** and **Parked** lanes. **Intake** adds incoming, pending, held and pending notes. The wiki total covers all its projects. A plain number is exact, including zero. **4+** means at least four known items. **—** means a count is unavailable or the known subtotal is zero with missing data. Hover over the wiki, project or counts for details. **Other bus target** means another project receives the bus items. This project's notes still count.
 
-Select a project to focus its live Supervisor or a matching space on the same host. A single Supervisor at a shared wiki root can serve several projects. Its card shows the wiki name. Other matched Supervisor and Driver cards show the project key. Ambiguous targets stay inactive.
+**Train** shows running, held, ready, crashed, ended, idle or unverified. Hover for the reason. **Paused** is independent, so a running train can also be paused. **W3 · 1/10w · 4m05s** means wave 3, one of ten waves remaining and about four minutes left. The pill warns only when fewer than 20% of known waves remain. The countdown uses the host deadline and your local clock, so clock skew or stale data can affect it. It is informational and stops at **0m00s**. A time-percentage warning needs a reliable total duration from the CLI.
+
+**Budget** shows pause status and rolling daily and weekly USD usage / cap. **—** means unavailable, including a missing cap in **$0.00 / —**. Warning and pause signals show the window, metric, level, usage / cap and percentage. Run totals and caps appear only in run signals. A run cap may still apply when no signal appears.
+
+**Focus Supervisor** looks on the same host for a live project Supervisor first, then a Supervisor labelled at the shared wiki root. Project terminals can use the supervisor role or a name starting with `supervisor-` or `sup-`. An explicit driver role takes precedence. If the first matching group has several Supervisors, the button stays disabled. With no Supervisor, it selects a unique matching space or stays disabled. Hover for the reason.
+
+Clicking the project row still allows a matching space when ambiguous shared-root links are hidden. A single shared Supervisor’s card shows the wiki name. Other matched Supervisor and Driver cards show the project key.
 
 **Refresh** repeats discovery. Hidden views defer refresh until visible. **Observed** shows the host timestamp in UTC. **Stale** means three minutes have passed since local receipt. An offline host or failed request can leave its last reading visible. Only preferences persist. Discovery and counts stay in memory, and the panel never writes to the wikis.
 
