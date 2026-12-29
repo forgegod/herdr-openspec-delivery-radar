@@ -59,6 +59,8 @@ function leadingSignal(signals = []) {
 
 function compactBudget(budget, t) {
   const alert = leadingSignal(budget.signals);
+  if (budget.paused && alert && alert.level !== "paused")
+    return trainText("Budget paused · " + signalText(alert), t.ansi1);
   if (alert) return trainText(signalText(alert), budgetTone(alert, t));
   const windows = budgetWindows.map(([key, label]) => ({ label, ...budget[key + "_usd"] }));
   const capped = windows.filter(w => w.cap != null).sort((a, b) => b.used / b.cap - a.used / a.cap)[0];

@@ -506,7 +506,8 @@ for (const sort of ["attention", "name"]) test("Overview caps across hosts and D
 });
 
 test("compact wave facts, pause evidence, budget priorities, strip totals and focus", () => {
-  const f = fixture({ spaces: () => [{ id: "s1", name: "wiki", tabs: [] }] });
+  const f = fixture({ spaces: () => [{ id: "s1", name: "wiki", tabs: [] }],
+    theme: () => ({ ansi1: "#ff0000", blocked: "#ffff00" }) });
   const host = f.mod.delivery.hosts.get(null);
   host.prefs.roots = ["/root"];
   const data = host.snapshot = trainFleet(), p = data.wikis[0].projects[0];
@@ -527,9 +528,14 @@ test("compact wave facts, pause evidence, budget priorities, strip totals and fo
   signals[2].percentage++;
   assert.match(texts(card()).at(-1), /^weekly runs paused/);
   signals.length = 1;
+  p.budget.paused = true;
+  const pausedCard = card();
+  const warning = "Budget paused · weekly usd warning $8.25 / $10.00 200%";
+  assert.equal(texts(pausedCard).at(-1), warning);
+  assert.equal(holding(pausedCard, warning).style.text_color[0], "#ff0000");
+  p.budget.paused = false;
   assert.match(texts(card()).at(-1), /^weekly usd warning/);
   signals.length = 0;
-  p.budget.paused = false;
   p.budget.daily_usd = { used: 2, cap: 3 };
   assert.equal(texts(card()).at(-1), "Week $8.25 / $10.00");
   p.budget.daily_usd.cap = p.budget.weekly_usd.cap = null;
