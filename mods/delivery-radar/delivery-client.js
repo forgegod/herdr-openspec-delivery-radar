@@ -45,7 +45,7 @@ export function deliveryVisible(parts = sidebarParts(layout()), win = window()) 
   return !rail?.hidden && !stack?.hidden && stack?.active !== "lists";
 }
 
-const missingCli = "CLI not found · Check CLI path in Settings";
+export const missingCli = "CLI not found · Check CLI path in Settings";
 
 function deliveryLaunchError(error, command) {
   const message = String(error?.message ?? error);

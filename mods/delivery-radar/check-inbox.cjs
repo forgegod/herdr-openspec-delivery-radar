@@ -3,171 +3,10 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const { test } = require("node:test");
-
-const kit = require("./check-kit.js");
-const element = kit.elements({ args: "all" }), { find } = kit;
-// A mod as Herdr would load it (kit.bundle), button.js's helpers kept to the three the inbox imports.
-const bundle = (dir, file = "main.js", seen = new Set()) => kit.bundle((name) => fs.readFileSync(path.join(dir, name), "utf8"), file,
-  (name, src) => name === "button.js" ? "const { button, radiusOf, GROUP_GAP } = (() => {\n" + kit.strip(src) + "\nreturn { button, radiusOf, GROUP_GAP }; })();" : null, seen);
-
-function slims(node, out = []) {
-  if (!node || typeof node !== "object") return out;
-  if (node.key?.startsWith("slim-") && !node.key.startsWith("slim-corner-") && !node.key.startsWith("slim-mark-") && !node.key.startsWith("slim-space-")) out.push(node.key.slice(5));
-  else for (const child of node.items) slims(child, out);
-  return out;
-}
-
-function cards(node, out = []) {
-  if (!node || typeof node !== "object") return out;
-  if (node.key?.startsWith("card-")) out.push(node.key.slice(5));
-  else for (const child of node.items) cards(child, out);
-  return out;
-}
-
-const shelfHeaders = ["working-header", "idle-header", "snoozed-header", "settled-header"];
-const inboxChildren = (tree) => find(tree, "inbox-list").items;
-function shelfChildren(tree, name) {
-  const children = inboxChildren(tree), start = children.findIndex((n) => find(n, `${name}-header`));
-  if (start < 0) return [];
-  const end = children.findIndex((n, i) => i > start && shelfHeaders.some((id) => find(n, id)));
-  return children.slice(start + 1, end < 0 ? undefined : end);
-}
-
-const texts = kit.strings;
-
-// The element whose own child is this text: a card's title, or its branch line.
-function holding(node, text) {
-  if (!node || typeof node !== "object") return null;
-  if (node.items.includes(text)) return node;
-  for (const child of node.items) { const hit = holding(child, text); if (hit) return hit; }
-  return null;
-}
-
-function lineOf(node, text) {
-  if (!node || typeof node !== "object") return null;
-  if (node.items.some((child) => child?.items?.includes(text))) return node;
-  for (const child of node.items) { const hit = lineOf(child, text); if (hit) return hit; }
-  return null;
-}
-
-function fixture(overrides = {}) {
-  /** @type {any} */ const f = { watches: [], tick() { for (const w of [...f.watches]) if (!w.cancelled) w.fn(cx); }, pointer: { x: 0, y: 0 }, active: true, now: 1000, rows: [], terms: [], order: [], calls: [], jobs: [], timers: [], data: new Map(), pins: [], mode: "inbox", notifications: [], state: {}, options: {}, labelled: [], writes: [], orderWrites: 0 };
-  let receive;
-  // The real Date, with its clock at f.now.
-  /** @type {any} */ const FakeDate = function (...args) { return args.length ? new Date(...args) : new Date(f.now); };
-  FakeDate.now = () => f.now;
-  const cx = {
-    notify() { f.notified = true; }, stop_propagation() {}, bind_keys(b) { f.bound = b; },
-    focus_handle: () => { const h = { focus() { f.keys = true; f.held = h; }, is_focused: () => f.held === h }; return h; },
-    spawn: (fn) => f.jobs.push(fn),
-    timer: {
-      every(ms, fn) {
-        const watch = { ms, fn, cancelled: false, cancel() { this.cancelled = true; } };
-        f.watches.push(watch);
-        return watch;
-      },
-      after(ms, fn) {
-        const timer = { at: f.now + ms, fn, cancelled: false, cancel() { this.cancelled = true; } };
-        f.timers.push(timer);
-        return timer;
-      },
-    },
-  };
-  const env = {
-    checking: () => false,
-    window: Object.assign(() => ({ platform: "macos", active: f.active }), { mouse_position: () => f.pointer, viewport_size: () => ({ width: 1200, height: 800 }) }), View: class {}, div: element, image: (src) => { const e = element(); e.style.image = [src]; return e; }, svg: element, v_flex: element, h_flex: element,
-    Popover: { new: (id) => element().id(id) }, HoverCard: { new: (id) => element().id(id) }, Popup: { new: (id, trigger) => element().id(id).child(trigger) }, Select: { new: (id) => element().id(id) }, Input: { new: element }, NumberInput: { new: element }, Button: { new: element },
-    ScrollHandle: { new: () => ({ scroll_to_item(index) { (f.reveals ??= []).push(index); }, release() {} }) },
-    InputState: { new: (o = {}) => {
-      let value = o.value ?? "";
-      const input = { heard: {}, on(e, fn) { input.heard[e] = fn; }, value: () => value, set_value(v) { value = v; }, focus() { f.inputFocus = input; }, set_min(m) { this.min = m; } };
-      return input;
-    } },
-    namer: () => (a) => a.mod ? f.state[`${a.mod}.titles`]?.[a.tab] || a.title : a.title ?? a.address, Date: FakeDate,
-    programOf: (x) => x.mod ? f.state[`${x.mod}.program`] ?? null : x.program,
-    modStatus: (x) => f.state[`${x.mod}.status`]?.[x.tab] ?? null,
-    localStorage: { getItem: (k) => f.data.get(k) ?? null, setItem: (k, v) => f.data.set(k, v), removeItem: (k) => f.data.delete(k) },
-    keys: () => [], agents: () => f.rows, terminals: () => [...f.terms], // a new list each call, as Herdr gives (tree.js indexes each list once)
-    panes: () => [], machines: () => [{ name: "KVM", layout: "ready" }],
-    spaces: () => [{ id: "s1", name: "One", tabs: [] }, { id: "s2", name: "Two", tabs: [] }],
-    home: () => "/home/test",
-    focused: () => ({ agent: f.rows.find((a) => a.focused)?.address }),
-    theme: () => ({}), settings: () => ({}), props: () => ({}),
-    layout: () => ({ id: "sidebar", hidden: f.hidden, children: [{ id: "sidebar-lists", active: f.mode }] }),
-    layoutOptions: () => f.options,
-    shared: (k) => k === "t3.pins" ? f.pins : f.state[k] ?? null,
-    setShared: (k, v) => { f.writes.push(k); if (k === "t3.pins") f.pins = Array.from(v); else f.state[k] = v; },
-    setAgentOrder: (xs) => { f.orderWrites++; f.order = Array.from(xs); },
-    run: (...args) => f.calls.push(args), notify: (n) => f.notifications.push(n), openOverlay() {}, closeOverlay() {},
-    hc: async (args) => { f.labelled.push(args.join(" ")); return { code: 0 }; }, nextCommand: () => new Promise((resolve) => { receive = resolve; }),
-    t3Notice: { current: null, gen: 0 },
-    ...overrides,
-  };
-  // name.js is the fake above: these cards are titled by what each test sets.
-  const src = bundle(__dirname, "main.js", new Set(["name.js"]));
-  const context = vm.createContext(env);
-  vm.runInContext(src, context, { filename: "delivery-radar/main.js" });
-  f.context = context;
-  f.mod = new context.Mod(); f.mod.init({}, cx);
-  f.loadAgents = () => {
-    const src = bundle(path.join(__dirname, "../t3-agents"), "main.js", new Set(["name.js"]));
-    const context = vm.createContext({ ...env });
-    vm.runInContext(src, context);
-    const mod = new context.Mod(); mod.init({}, cx);
-    return () => mod.render(cx);
-  };
-  f.loadTabs = () => {
-    const src = bundle(path.join(__dirname, "../t3-tabs"), "main.js", new Set(["name.js"]));
-    const context = vm.createContext({ ...env });
-    vm.runInContext(src, context);
-    const mod = new context.Mod(); mod.init({}, cx);
-    return mod;
-  };
-  f.add = (address, status = "done", ms = 100) => {
-    const row = { address, status, seq: f.rows.length + 1, space: "s1", space_name: "One", pane: address, program: {}, focused: false };
-    f.rows.push(row);
-    f.terms.push({ address, status, status_ms: ms, state: "live", turn: 0, labels: {} });
-    return row;
-  };
-  f.render = (now = f.now) => {
-    f.now = now;
-    for (const timer of f.timers) if (!timer.cancelled && timer.at <= now) { timer.cancel(); timer.fn(cx); }
-    f.tree = f.mod.render(cx);
-    return f.tree;
-  };
-  f.working = () => shelfChildren(f.tree, "working").flatMap((n) => cards(n));
-  f.active = () => cards(find(f.tree, "inbox-list")).filter((a) => !f.working().includes(a) && !f.pins.includes(a));
-  f.event = (id, name, e = {}) => {
-    const node = find(f.tree, id);
-    assert.ok(node, `missing ${id}`);
-    assert.ok(node.handlers[name], `missing ${name} on ${id}`);
-    node.handlers[name]({ position: { x: 20, y: 100 }, local_position: { x: 20, y: 100 }, bounds: { height: 82 }, modifiers: {}, ...e }, cx);
-  };
-  f.settle = () => f.mod.settleKey(cx);
-  f.napping = () => shelfChildren(f.tree, "snoozed").flatMap((n) => slims(n));
-  f.settled = () => shelfChildren(f.tree, "settled").flatMap((n) => slims(n));
-  // Label writes run as jobs; the core's copy is what the next render reads.
-  f.flush = () => { for (const job of f.jobs.splice(0)) job(cx); };
-  f.command = async (name) => {
-    assert.ok(name.startsWith("delivery-radar."), `not an Inbox command: ${name}`);
-    assert.ok(receive, "the mod is waiting for commands");
-    receive(name.slice("delivery-radar.".length));
-    await new Promise(setImmediate);
-    f.flush();
-  };
-  f.label = (address, key, value) => { f.terms.find((k) => k.address === address).labels[key] = value; };
-  f.cx = cx;
-  f.env = env;
-  // A review in a tab of its own, and the tabs it shares its space with.
-  f.review = (pane = "pm", tab = "tr", space = "s1") => {
-    f.state["review.program"] = { icon: "mods/review/icons/logo.svg", tint: false, name: "Review", inbox: true };
-    f.state["review.titles"] = { ...f.state["review.titles"], [tab]: `${pane} vs main` };
-    const now = f.context.panes(), tabs = f.context.spaces();
-    f.context.panes = () => [...now, { pane, mod: "review", tab, title: "review", terminal: null, focused: false }];
-    f.context.spaces = () => tabs.map((s) => s.id === space ? { ...s, tabs: [...s.tabs, { id: tab }] } : s);
-  };
-  return f;
-}
+const { kit, element, find, bundle, slims, cards, shelfHeaders, inboxChildren, shelfChildren, texts, holding, lineOf, fixture } = require("./check-fixture.cjs");
+require("./check-cockpit.cjs");
+require("./check-delivery.cjs");
+require("./check-settings.cjs");
 
 test("an old settle cleanup cannot overwrite a newer turn's Settle", async () => {
   const f = fixture(), a = f.add("A", "working");
@@ -256,7 +95,7 @@ test("a pinned Settle leaves Pinned immediately through the card, key or drop, w
   for (const via of ["card", "key", "drop"]) {
     const f = fixture(), p = f.add("P"); f.add("Q"); f.pins = ["P", "Q"]; f.mod.open = true;
     f.context.hc = () => new Promise(() => {});
-    f.mod.hovered = "P"; f.mod.listH = 600; f.render();
+    f.mod.hovered = "P"; f.render();
     if (via === "card") f.event("settle-P", "on_click");
     else if (via === "key") { p.focused = true; f.settle(); }
     else {
@@ -1199,7 +1038,7 @@ const at = (n) => ({ id: n.key, top: n.style.top?.[0], opacity: n.style.opacity?
 
 test("settling slides the card down into Settled and the rows under it up, then lets them go", () => {
   const f = fixture(); f.add("A", "done", 300); f.add("B", "done", 200); f.add("C", "done", 100);
-  f.mod.open = true; f.mod.listH = 600; f.render();
+  f.mod.open = true; f.render();
   assert.deepEqual(at(flyOf(f, "B")), { id: "fly-B-0", top: 0, opacity: 1 }, "nothing moves on the first draw");
   f.terms[0].labels.settled = "1100:0"; f.render(1100);
   const a = at(flyOf(f, "A")), b = at(flyOf(f, "B"));
@@ -1214,7 +1053,7 @@ test("settling slides the card down into Settled and the rows under it up, then 
 });
 
 test("a new row fades in from 40px up at the top, or in place under a row that stays", () => {
-  const f = fixture(); f.add("A", "done", 200); f.mod.listH = 600; f.render();
+  const f = fixture(); f.add("A", "done", 200); f.render();
   f.add("B", "done", 300); f.add("Z", "done", 50); f.render(1100);
   assert.deepEqual(at(flyOf(f, "B")), { id: "fly-B-1", top: -40, opacity: 0 }, "at the top: from 40px up, clear");
   assert.deepEqual(at(flyOf(f, "Z")), { id: "fly-Z-1", top: -83, opacity: 0 }, "under A, which moved a card down: riding with it");
@@ -1223,7 +1062,7 @@ test("a new row fades in from 40px up at the top, or in place under a row that s
 });
 
 test("a row that leaves fades out where it was, then goes", () => {
-  const f = fixture(); f.add("A", "done", 300); f.add("B", "done", 200); f.mod.listH = 600; f.render();
+  const f = fixture(); f.add("A", "done", 300); f.add("B", "done", 200); f.render();
   f.rows.splice(0, 1); f.terms.splice(0, 1); f.render(1100);
   const ghost = () => { const walk = (n) => !n || typeof n !== "object" ? null : n.key?.startsWith("leaving-A-") ? n : n.items.map(walk).find(Boolean) ?? null; return walk(f.tree); };
   assert.deepEqual([ghost().style.opacity[0], ghost().style.top[0]], [1, 32], "drawn as it was, where it was");
@@ -1246,19 +1085,19 @@ test("a settled row's time fades out as its undo fades in, and back", () => {
 });
 
 test("a dropped row slides from where it was let go, and nothing moves while dragging", () => {
-  const f = fixture(); f.add("A", "done", 300); f.add("B", "done", 200); f.mod.open = true; f.mod.listH = 600; f.render();
+  const f = fixture(); f.add("A", "done", 300); f.add("B", "done", 200); f.mod.open = true; f.render();
   f.mod.drag = { from: "B", moved: true, y: 400, grab: 10, height: 82, target: { section: "settled" } };
   f.render(1050);
   assert.equal(flyOf(f, "B").key, "fly-B-0", "dragging: the lanes' gaps move, the rows don't fly");
   // Let go, from where the ghost was (390, below the list's top row), in the list's terms. B isn't the one in view.
   f.event("delivery-radar-root", "on_mouse_up:left"); f.render(1100);
   const b = flyOf(f, "B"), y = f.mod.motion.at.get("B").y;
-  assert.deepEqual([b.key, b.style.top[0]], ["fly-B-1", 390 - 32 - y]);
+  assert.deepEqual([b.key, b.style.top[0]], ["fly-B-1", 390 - 104 - y]);
 });
 
 // Herdr scales what a mod sets and reports what it measures as drawn, so at a zoom a drag has to go by one or the other.
 test("at a zoom, the lifted row stays under the pointer and the gap is the card's height", () => {
-  const f = fixture(); f.add("A", "done", 300); f.add("B", "done", 200); f.add("C", "done", 100); f.mod.listH = 600;
+  const f = fixture(); f.add("A", "done", 300); f.add("B", "done", 200); f.add("C", "done", 100);
   f.context.settings = () => ({ zoom: 2 }); f.render();
   const leave = () => find(f.tree, "delivery-radar-root").handlers.on_hover(false, f.cx);
   const down = { position: { x: 40, y: 400 }, local_position: { x: 40, y: 60 }, bounds: { x: 0, y: 340, width: 500, height: 164 } };
@@ -1299,14 +1138,15 @@ test("the settle key takes the row the pointer's on along: no hover left on its 
 });
 
 
-test("settling shows T3's undo notice over the first shelf for 5s; Undo puts them back where they were", () => {
-  const f = fixture(), a = f.add("A", "done", 300); f.add("B", "done", 200); a.focused = true; f.mod.listH = 600;
+test("settling shows T3's undo notice in the bottom row for 5s; Undo puts them back where they were", () => {
+  const f = fixture(), a = f.add("A", "done", 300); f.add("B", "done", 200); a.focused = true;
   f.render(); f.settle(); f.render(1000);
   const note = () => { const walk = (n) => !n || typeof n !== "object" ? null : n.key?.startsWith("undo-notice-") && n.key !== "undo-notice-undo" ? n : n.items.map(walk).find(Boolean) ?? null; return walk(f.tree); };
   assert.deepEqual([texts(note())[0], note().style.opacity[0]], ["Settled 1 agent,", 0], "a frame clear, then it fades in");
   f.render(1016);
   assert.equal(note().style.opacity[0], 1);
-  assert.ok(find(find(f.tree, "inbox-shelf-start"), "undo-notice-undo"), "over the first shelf's header, as T3 hosts it");
+  assert.equal(f.tree.items.at(-1), note());
+  assert.deepEqual(note().style.h, [28]);
   const undo = find(f.tree, "undo-notice-undo");
   assert.ok("font_medium" in undo.style && "underline" in undo.hoverStyle, "as T3's InlineButton: medium, underlined on hover");
   assert.deepEqual(texts(undo), ["Undo"], "no key bound, as T3's: just Undo");
@@ -1339,17 +1179,18 @@ test("with the layout's footer there, the notice goes to it, as T3's footer row 
   const writes = f.jobs.length; await f.mod.undo(f.cx); assert.equal(f.jobs.length, writes, "a second Undo does nothing");
 });
 
-test("folding Working slides its header down with the list, as T3's markers move, so nothing passes over it", () => {
-  const f = fixture(), a = f.add("A", "working", 300); f.add("B", "working", 200); f.add("C", "done", 100); a.focused = true;
-  f.terms[2].labels.settled = "500:0"; f.mod.workOpen = true; f.mod.open = true; f.mod.listH = 600; f.render();
+test("folding Working moves Settled up without moving the Working header", () => {
+  const f = fixture();
+  f.add("A", "working").focused = true; f.add("B", "working"); f.add("C");
+  f.label("C", "settled", "500:0"); f.mod.workOpen = true; f.mod.open = true; f.render();
+  const y = f.mod.motion.at.get("m:working").y;
   f.mod.workOpen = false; f.render(1100);
-  assert.deepEqual(at(flyOf(f, "m:working")), { id: "fly-m:working-1", top: -37, opacity: 1 }, "the header starts where it was, a compact row higher");
-  assert.equal(flyOf(f, "m:settled").key, "fly-m:settled-0", "Settled sits at the bottom: it doesn't move");
-  assert.ok(find(f.tree, "working-header"), "the header's own element is inside its wrapper");
+  assert.equal(f.mod.motion.at.get("m:working").y, y);
+  assert.equal(at(flyOf(f, "m:settled")).top, 37);
   f.render(1116);
-  assert.equal(at(flyOf(f, "m:working")).top, 0);
+  assert.equal(at(flyOf(f, "m:settled")).top, 0);
   f.mod.workOpen = true; f.render(1300);
-  assert.equal(at(flyOf(f, "m:working")).top, 37, "unfolding, it goes back up from where it was");
+  assert.equal(at(flyOf(f, "m:settled")).top, -37);
 });
 
 test("an agent brought into view that the space filter hides widens it, as T3's route reveal; a filter you pick stays", () => {
@@ -1735,7 +1576,7 @@ test("the space filter hides a review's card, and one brought into view from els
 });
 
 test("a review closed fades where it was, and its record goes with it", () => {
-  const f = fixture(), a = f.add("A", "done", 300); f.review(); f.mod.listH = 600; f.render();
+  const f = fixture(), a = f.add("A", "done", 300); f.review(); f.render();
   assert.ok(f.mod.changed["pane:pm"]);
   f.context.panes = () => []; f.render();
   assert.ok(find(f.tree, "ghost-card-pane:pm"), "drawn inert while it leaves");
@@ -1873,7 +1714,7 @@ test("an open snooze menu holds its card as hovered: the pointer going into the 
 
 test("a snoozed agent leaves the cards, working or not; undoing is no news, and it wakes where it was, marked Woke", async () => {
   const f = fixture(), b = f.add("B", "done", 200); f.add("A", "working", 100); f.add("C", "done", 300);
-  f.mod.workOpen = true; f.mod.napOpen = true; f.mod.listH = 600;
+  f.mod.workOpen = true; f.mod.napOpen = true;
   f.render(); f.mod.hovered = "A"; f.mod.napMenu = "A"; f.render();
   f.event("snooze-0-A", "on_click"); f.flush();
   assert.deepEqual(f.labelled, [`label A snoozed=${1000 + 3600000}`]);
@@ -1969,7 +1810,7 @@ test("Wake, pinning and Settle end a snooze; a pinned agent snoozes and keeps it
   f.label("A", "snoozed", ""); f.render(5000);
   assert.deepEqual(f.active(), ["A", "B"]);
   // Pinning a snoozed agent wakes it: the drag does, as the agents list's pin does (it's the action's, not a pin seen later).
-  f.label("B", "snoozed", String(3600000)); f.mod.listH = 600; f.render(6000);
+  f.label("B", "snoozed", String(3600000)); f.render(6000);
   f.mod.drag = { from: "B", moved: true, y: 100, grab: 10, height: 30, target: { section: "pinned", before: null } }; f.render(7000);
   f.event("delivery-radar-root", "on_mouse_up:left"); f.flush();
   assert.equal(f.labelled.at(-1), "label B snoozed=");
@@ -1997,7 +1838,7 @@ test("snoozing the agent in view moves on; opened from the shelf it stays, until
 });
 
 test("a drag wakes a row out of the shelf, with its badge; nothing drags in, and a sweep wakes the run", () => {
-  const f = fixture(); f.add("A", "done", 300); f.add("B", "done", 200); f.add("C", "done", 100); f.mod.napOpen = true; f.mod.listH = 600;
+  const f = fixture(); f.add("A", "done", 300); f.add("B", "done", 200); f.add("C", "done", 100); f.mod.napOpen = true;
   f.label("A", "snoozed", "3600000"); f.label("B", "snoozed", "3700000"); f.render();
   assert.deepEqual([f.napping(), f.order], [["A", "B"], ["C", "A", "B"]]);
   // A card lifted over the shelf has nowhere to land.
@@ -2015,7 +1856,7 @@ test("a drag wakes a row out of the shelf, with its badge; nothing drags in, and
   f.label("A", "snoozed", ""); f.mod.dropped = 0; f.render(2000);
   assert.deepEqual([f.active(), f.napping()], [["A", "C"], ["B"]]);
   // A pinned one dragged out wakes where it was, as Wake does: its badge says Wake, not Unpin.
-  const g = fixture(); g.add("P", "done", 300); g.add("Q", "done", 200); g.pins = ["P"]; g.mod.napOpen = true; g.mod.listH = 600;
+  const g = fixture(); g.add("P", "done", 300); g.add("Q", "done", 200); g.pins = ["P"]; g.mod.napOpen = true;
   g.label("P", "snoozed", "3600000"); g.render();
   g.mod.drag = { from: "P", moved: true, y: 100, grab: 10, height: 30, target: { section: "done" } }; g.render();
   assert.ok(find(g.tree, "badge-wake"));
@@ -2032,8 +1873,8 @@ test("a drag wakes a row out of the shelf, with its badge; nothing drags in, and
   assert.ok(f.mod.changed.A.returned && f.mod.changed.B.returned);
 });
 
-test("folding Snoozed slides its header with the list, between Working and Settled", () => {
-  const f = fixture(); f.add("A", "done", 300); f.add("B", "done", 200); f.add("C", "working", 100); f.mod.listH = 600;
+test("folding Snoozed keeps its header in place, between Working and Settled", () => {
+  const f = fixture(); f.add("A", "done", 300); f.add("B", "done", 200); f.add("C", "working", 100);
   f.label("A", "snoozed", "3600000"); f.label("B", "settled", "500:0"); f.render();
   const kids = inboxChildren(f.tree);
   const headers = kids.flatMap((n) => shelfHeaders.filter((id) => find(n, id)));
@@ -2041,7 +1882,7 @@ test("folding Snoozed slides its header with the list, between Working and Settl
   assert.ok(f.mod.motion.at.has("m:snoozed"), "a marker, so rows don't pass over it");
   const y = f.mod.motion.at.get("m:snoozed").y;
   f.mod.napOpen = true; f.render(1100);
-  assert.ok(f.mod.motion.at.get("m:snoozed").y < y, "opened, it moves up to make room");
+  assert.equal(f.mod.motion.at.get("m:snoozed").y, y);
   assert.deepEqual(f.napping(), ["A"]);
 });
 
@@ -2082,7 +1923,7 @@ test("a duration counts from the click; a clock time that passed since the menu 
 });
 
 test("snoozing with the pointer still on the clock leaves nothing lit: the row opens and details come back", () => {
-  const f = fixture(); f.add("A", "done", 300); f.add("B", "done", 200); f.mod.napOpen = true; f.mod.listH = 600;
+  const f = fixture(); f.add("A", "done", 300); f.add("B", "done", 200); f.mod.napOpen = true;
   f.render(); f.mod.hovered = "A"; f.render();
   find(f.tree, "snooze-A").handlers.on_hover(true, f.cx); f.mod.napMenu = "A"; f.mod.napAt = 0; f.render();
   f.event("snooze-panel-A", "on_action:delivery_radar_snooze_pick"); f.flush();
@@ -2206,7 +2047,7 @@ test("Undo puts back the pin it took, in its place, and leaves one made since", 
   f.mod.undo(f.cx);
   assert.deepEqual(f.pins, ["P", "Q", "B"]);
   // A drag's unpin too; one pinned again meanwhile is left alone.
-  f.flush(); f.label("P", "settled", ""); f.mod.dropped = 0; f.render(7000); f.mod.listH = 600; f.render(7000);
+  f.flush(); f.label("P", "settled", ""); f.mod.dropped = 0; f.render(7000); f.render(7000);
   f.mod.drag = { from: "P", moved: true, y: 300, grab: 10, height: 30, target: { section: "done" } }; f.render(7000);
   f.event("delivery-radar-root", "on_mouse_up:left"); f.render(7100);
   assert.deepEqual([f.pins, f.mod.notice.action], [["Q", "B"], "Unpinned"]);
@@ -2232,7 +2073,7 @@ test("the settle key and a drag to Settled take a pinned agent too; Undo restore
   // Snoozed under its pin, dragged to Settled: no "Unpinned" notice in the way, and Undo gives back both.
   f.label("A", "snoozed", "3600000"); f.render(1300); f.labelled.length = 0;
   assert.deepEqual([f.pins, f.napping()], [["A"], []], "folded");
-  f.mod.napOpen = true; f.mod.open = true; f.mod.listH = 600; f.render(1300);
+  f.mod.napOpen = true; f.mod.open = true; f.render(1300);
   f.mod.drag = { from: "A", moved: true, y: 400, grab: 10, height: 30, target: { section: "settled" } }; f.render(1300);
   f.event("delivery-radar-root", "on_mouse_up:left"); f.flush();
   await new Promise(setImmediate);
@@ -2570,7 +2411,7 @@ test("a drag or sweep ends when its leave never comes, by the same rule as a lea
     f.pointer = { x, y };
     f.event("delivery-radar-root", "on_mouse_move", { position: f.pointer, local_position: f.pointer, bounds: box });
   };
-  const build = () => { const f = fixture(); f.add("A", "done", 300); f.add("B", "done", 200); f.label("A", "settled", "500:0"); f.mod.open = true; f.mod.listH = 600; f.render(); return f; };
+  const build = () => { const f = fixture(); f.add("A", "done", 300); f.add("B", "done", 200); f.label("A", "settled", "500:0"); f.mod.open = true; f.render(); return f; };
   // Past the right edge from near it: back where it was, the keyboard back with it.
   const f = build(), polling = () => f.watches.filter((w) => !w.cancelled).length, before = polling();
   f.context.focused = () => ({ pane: "pm", terminal: "A" });
@@ -3395,552 +3236,3 @@ test("Settle Undo keeps a deferred return until the current visit ends", () => {
 });
 
 // fleet-status returns one bus target per vault, even when several projects have notes.
-function fleetData(state = "idle", observed_at_ms = 42) {
-  const vault = "/vault", lanes = { now: 1, next: 2, later: null, parked: 0, contributed: 0 };
-  return {
-    schema_version: 1, observed_at_ms,
-    wikis: [{ vault, alias: "/roots/team-delivery-wiki", projects: [
-      { project: "wiki", lanes, inbox: { incoming: 1, pending: 2, held: 0, pending_notes: 0 }, train: {
-        state, reason: null, paused: false, wave: null, max_waves: null, waves_remaining: null, deadline_ms: null,
-      }, budget: null },
-      { project: "foo", lanes, inbox: { incoming: null, pending: null, held: null, pending_notes: 4 }, train: null, budget: null },
-    ] }],
-    diagnostics: [
-      { vault, project: "foo", field: "bus", reason: "Other bus target" },
-      { vault, project: "wiki", field: "later", reason: "Missing lane" },
-    ],
-  };
-}
-const fleetResult = data => ({ code: 0, stdout: JSON.stringify(data) });
-const finishFleet = async f => { f.flush(); await new Promise(setImmediate); };
-
-test("delivery settings isolate machines, validate malformed data and persist only preferences", () => {
-  const f = fixture(), { loadDelivery, saveDelivery } = f.context;
-  const defaults = { roots: [], maxDepth: 3, filter: "*-delivery-wiki", cliPath: "delivery-wiki", collapsed: false };
-  assert.deepEqual(kit.plain(loadDelivery(null)), defaults);
-  saveDelivery(null, { roots: [" /r ", 5, "/r"], maxDepth: 0, collapsed: true, ...fleetData() });
-  saveDelivery("local", { roots: ["Z:\\roots"], maxDepth: 64, cliPath: "tool.cmd" });
-  assert.deepEqual(kit.plain(loadDelivery(null)), { ...defaults, roots: ["/r"], maxDepth: 0, collapsed: true });
-  assert.equal(loadDelivery("local").maxDepth, 64);
-  assert.equal(loadDelivery("local").cliPath, "tool.cmd");
-  const key = [...f.data.keys()].find(k => k.endsWith(".null"));
-  assert.deepEqual(JSON.parse(f.data.get(key)), kit.plain(loadDelivery(null)));
-  for (const raw of ["{", "null", "[]", JSON.stringify({ roots: {}, maxDepth: 65, filter: "a/b", cliPath: 2, collapsed: "yes" })]) {
-    f.data.set(key, raw);
-    assert.deepEqual(kit.plain(loadDelivery(null)), defaults);
-  }
-});
-
-test("delivery settings use a local picker only outside Windows WSL and accept literal remote paths", async () => {
-  const calls = [], f = fixture({ pickFolder: async () => "/picked", exec: async (...args) => { calls.push(args); return fleetResult(fleetData()); } });
-  const click = key => { f.render(); f.event(key, "on_click"); f.render(); };
-  click("delivery-local-settings");
-  click("delivery-local-browse"); await finishFleet(f); f.render();
-  assert.ok(texts(f.tree).includes("/picked"));
-  click("delivery-local-remove-0");
-  assert.ok(!texts(f.tree).includes("/picked"));
-  click("delivery-remote-KVM-settings");
-  assert.equal(find(f.tree, "delivery-remote-KVM-browse"), null);
-  const win = f.context.window;
-  f.context.window = Object.assign(() => ({ platform: "windows" }), win);
-  f.context.settings = () => ({ wsl: true });
-  f.render();
-  assert.equal(find(f.tree, "delivery-local-browse"), null);
-  assert.ok(texts(f.tree).includes("Distro path"));
-  const editor = f.mod.delivery.hosts.get(null).editor;
-  editor.root.set_value("/distro root"); click("delivery-local-add");
-  editor.root.set_value("/more"); editor.cliPath.set_value("/bin/custom tool"); editor.filter.set_value("team-*");
-  editor.maxDepth.set_value("65"); click("delivery-local-save");
-  assert.equal(calls.length, 0);
-  editor.maxDepth.set_value("0"); click("delivery-local-save");
-  f.mod.delivery.hosts.get("KVM").editor.root.set_value("D:\\work dir");
-  click("delivery-remote-KVM-save"); await finishFleet(f);
-  assert.deepEqual(kit.plain(calls), [
-    ["/bin/custom tool", ["fleet-status", "--root", "/distro root", "--root", "/more", "--filter", "team-*", "--max-depth", "0", "--json"], { on: null, timeout: 10000 }],
-    ["delivery-wiki", ["fleet-status", "--root", "D:\\work dir", "--filter", "*-delivery-wiki", "--max-depth", "3", "--json"], { on: "KVM", timeout: 10000 }],
-  ]);
-  assert.ok(![...f.data.values()].some(s => s.includes("team-delivery-wiki")));
-});
-
-test("delivery batches per host, coalesces requests, queues discovery and rejects obsolete or closed completions", async () => {
-  const calls = [], f = fixture({ exec: (cmd, args, opts) => new Promise(resolve => calls.push({ cmd, args, opts, resolve })) });
-  const client = f.mod.delivery, local = client.hosts.get(null), remote = client.hosts.get("KVM");
-  for (const host of client.hosts.keys()) client.configure(host, { roots: ["/r"] }, f.cx);
-  f.flush(); client.refresh(null, f.cx); f.flush();
-  assert.equal(calls.length, 2);
-  const data = fleetData("held");
-  data.wikis.push({ vault: "/second", alias: "/second", projects: [] });
-  calls[0].resolve(fleetResult(data)); await finishFleet(f);
-  assert.equal(remote.busy, "discovery");
-  f.now += 15000; f.tick(); f.flush();
-  assert.deepEqual(kit.plain(calls[2].args), ["fleet-status", "--vault", "/vault", "--vault", "/second", "--json"]);
-  assert.deepEqual(kit.plain(calls[2].opts), { on: null, timeout: 6000 });
-  for (let i = 0; i < 3; i++) client.refresh(null, f.cx);
-  assert.equal(calls.length, 3);
-  calls[2].resolve(fleetResult(data)); await finishFleet(f); f.flush();
-  assert.equal(calls[3].args[1], "--root");
-  client.configure(null, { roots: ["/new"] }, f.cx);
-  assert.equal(local.snapshot, null);
-  calls[3].resolve(fleetResult(data)); await finishFleet(f); f.flush();
-  assert.equal(local.snapshot, null);
-  assert.equal(calls[4].args[2], "/new");
-  await f.mod.close();
-  calls[4].resolve(fleetResult(data)); calls[1].resolve(fleetResult(data)); await finishFleet(f);
-  assert.equal(local.snapshot, null); assert.equal(remote.snapshot, null);
-  assert.equal(client.hosts.size, 0);
-});
-
-test("delivery checks startup, visibility at scheduling and launch, resume, idle and five-minute discovery", async () => {
-  let visible = false, checking = false, hidden = false, online = true, f;
-  const calls = []; f = fixture({
-    localStorage: { getItem: key => key === "delivery.preferences." + JSON.stringify("KVM") ? '{"roots":["/r"]}' : null, setItem() {} },
-    window: () => ({ visible, active: false }), checking: () => checking,
-    machines: () => [{ name: "KVM", layout: online ? "ready" : "unavailable" }],
-    layout: () => ({ id: "sidebar", hidden: f?.hidden, children: [{ id: "sidebar-lists", hidden, active: f?.mode }] }),
-    exec: async (_, args) => { calls.push(args[1]); return fleetResult(fleetData()); },
-  });
-  const client = f.mod.delivery, state = client.hosts.get("KVM");
-  await finishFleet(f);
-  const tick = async ms => { f.now += ms; f.tick(); await finishFleet(f); };
-  client.refresh("KVM", f.cx); await tick(1000);
-  visible = true; checking = true; await tick(1000);
-  checking = false; hidden = true; await tick(1000);
-  hidden = false; f.hidden = true; await tick(1000);
-  f.hidden = false; f.mode = "lists"; await tick(1000);
-  assert.equal(calls.length, 0); assert.ok(!state.busy);
-  f.mode = "inbox"; f.tick(); visible = false; await finishFleet(f);
-  assert.equal(calls.length, 0);
-  visible = true; await tick(0);
-  assert.deepEqual(calls, ["--root"]);
-  await tick(59999); assert.equal(calls.length, 1);
-  await tick(1); assert.equal(calls[1], "--vault");
-  visible = false; await tick(1000); visible = true; await tick(1000);
-  assert.equal(calls[2], "--vault");
-  online = false; await tick(60000); assert.equal(state.online, false);
-  assert.equal(calls.length, 3);
-  online = true; await tick(178000); assert.equal(calls[3], "--root");
-  visible = false; client.refresh("KVM", f.cx); await tick(1);
-  visible = true; await tick(1); assert.equal(calls[4], "--root");
-});
-
-test("delivery isolates bad responses, labels missing CLI, retains stale evidence on timeout and recovers", async () => {
-  let result = fleetResult(fleetData("running", 0));
-  const f = fixture({ exec: async (_, args, { on }) => {
-    if (on) throw Error("spawn delivery-wiki ENOENT");
-    if (result instanceof Error) throw result;
-    return result;
-  } });
-  const client = f.mod.delivery, local = client.hosts.get(null);
-  for (const host of client.hosts.keys()) client.configure(host, { roots: ["/r"] }, f.cx);
-  await finishFleet(f); f.render();
-  assert.ok(texts(f.tree).some(s => /CLI not found.*Settings/.test(s)));
-  const first = local.snapshot;
-  assert.equal(first.received_at_ms, f.now);
-  const bad = fleetData(); bad.wikis[0].projects[0].lanes.now = "0";
-  const malformed = trainFleet(); malformed.wikis[0].projects[0].budget.signals[1].cap = 0;
-  for (result of [{ code: 0, stdout: "{" }, fleetResult({ ...fleetData(), schema_version: 2 }), fleetResult(bad), fleetResult(malformed), Error("timeout")]) {
-    f.now += 15000; f.tick(); await finishFleet(f);
-    assert.equal(local.snapshot, first); assert.ok(local.error);
-  }
-  f.render(first.received_at_ms + 179999); assert.equal(local.stale, false);
-  f.render(first.received_at_ms + 180000); assert.ok(texts(f.tree).some(s => /Stale · Observed 1970/.test(s)));
-  result = fleetResult(fleetData("idle", 4102444800000)); await finishFleet(f); f.render();
-  assert.equal(local.error, null); assert.equal(local.stale, false);
-  assert.ok(texts(f.tree).some(s => /Observed 2100/.test(s)));
-  f.render(f.now + 180000); assert.equal(local.stale, true);
-});
-
-test("wiki and project intake share exact totals, lower bounds and diagnostic precedence", () => {
-  const { deliveryIntake, deliveryReason } = fixture().context;
-  const { wikis: [wiki], diagnostics } = fleetData(), [target, other] = wiki.projects;
-  assert.equal(deliveryIntake(wiki, diagnostics).label, "7+");
-  assert.equal(deliveryIntake(wiki, diagnostics, [target]).label, "3");
-  const lower = deliveryIntake(wiki, diagnostics, [other]);
-  assert.equal(lower.label, "4+");
-  assert.match(lower.tooltip, /incoming Other bus target.*held Other bus target.*pending_notes 4/);
-  other.inbox.pending_notes = 0;
-  assert.equal(deliveryIntake(wiki, diagnostics, [other]).label, "—");
-  other.inbox.pending_notes = null;
-  diagnostics.push({ vault: wiki.vault, project: "foo", field: "records_root", reason: "No records" });
-  const missing = deliveryIntake(wiki, diagnostics, [other]);
-  assert.equal(missing.label, "—"); assert.match(missing.tooltip, /No records/);
-  for (const p of wiki.projects) for (const key in p.inbox) p.inbox[key] = 0;
-  assert.equal(deliveryIntake(wiki, diagnostics).label, "0");
-  const reason = key => deliveryReason(diagnostics, wiki.vault, "wiki", key);
-  assert.equal(reason("pending"), "Unavailable");
-  const add = (field, project = null) => diagnostics.unshift({ vault: wiki.vault, project, field, reason: field + " failed" });
-  add("bindings"); assert.equal(reason("pending_notes"), "bindings failed");
-  add("bus"); assert.equal(reason("incoming"), "bus failed");
-  add("pending", "wiki"); assert.equal(reason("held"), "pending failed");
-  add("held", "wiki"); assert.equal(reason("held"), "held failed"); assert.equal(reason("pending"), "pending failed");
-  add("records_root", "wiki"); assert.equal(reason("pending_notes"), "records_root failed");
-  add("pending_notes", "wiki"); assert.equal(reason("pending_notes"), "pending_notes failed");
-});
-
-test("delivery role recognition and ordered project association are host and component scoped", () => {
-  const { deliveryMatch } = fixture().context, { wikis } = fleetData();
-  const driver = { role: "driver" }, supervisor = { role: "supervisor" };
-  const match = (fields, space = {}, list = wikis) => deliveryMatch({ machine: null, labels: driver, ...fields }, space, null, list);
-  assert.equal(match({ cwd: "/vault/projects/foo/sub", labels: { ...driver, project: "wiki" } }).project, "foo");
-  assert.equal(match({ cwd: "/vault/projects/food" }), null);
-  assert.equal(match({ cwd: "/vault2/projects/foo" }), null);
-  assert.equal(match({ cwd: "/vault/projects/foo", machine: "remote" }), null);
-  assert.equal(match({ labels: { project: "foo", change: "wiki-something-01abc" }, name: "work_DRIVER-2", cwd: "/product" }, { name: "wiki" }).project, "foo");
-  for (const name of ["driver supervisor", "driverless", "driver-driver", "work"]) {
-    assert.equal(match({ name, labels: { project: "foo", change: "supervisor" } }), null);
-  }
-  assert.equal(match({ name: "driver", labels: { change: "wiki" }, cwd: "/product" }), null);
-  assert.equal(match({ name: "SUPERVISOR", labels: {}, cwd: "/vault" }), null);
-  assert.equal(match({ name: "driver", labels: {}, title: "foo" }, { name: "wiki" }), null);
-  assert.equal(match({ tab: "t" }, { tabs: [{ id: "t", title: "foo" }] }).project, "foo");
-  assert.equal(match({ cwd: "/product" }, { name: "foo" }).project, "foo");
-  assert.equal(match({ title: "foo" }, {}, [...wikis, { ...wikis[0], vault: "/another" }]), null);
-  assert.equal(match({ cwd: "/vault/", labels: supervisor }).project, null);
-  assert.equal(match({ cwd: "/vault" }), null);
-  wikis[0].projects.pop();
-  assert.equal(match({ cwd: "/vault" }).project, "wiki");
-  assert.equal(match({ cwd: "/vault/other" }), null);
-});
-
-test("delivery cards and navigation share unambiguous in-memory links, including shared root Supervisors", () => {
-  const spaces = [{ id: "s1", name: "One", tabs: [], machine: null }];
-  let executions = 0;
-  const f = fixture({ spaces: () => spaces, exec: () => { executions++; } });
-  const state = f.mod.delivery.hosts.get(null);
-  state.snapshot = { ...fleetData(), received_at_ms: f.now };
-  const add = (id, fields) => { f.add(id); Object.assign(f.terms.at(-1), { machine: null }, fields); };
-  add("S", { cwd: "/vault", labels: { role: "supervisor" } });
-  add("D", { cwd: "/external", name: "Driver", labels: { project: "foo", change: "wiki-something-01abc" } });
-  add("U", { cwd: "/external", name: "Driver", labels: { change: "foo" } });
-  f.render();
-  assert.ok(holding(find(f.tree, "card-S"), "team-delivery-wiki"));
-  assert.ok(holding(find(f.tree, "card-D"), "foo"));
-  assert.equal(holding(find(f.tree, "card-U"), "foo"), null);
-  const wiki = "delivery-local-wiki-0", row = wiki + "-project-1";
-  assert.ok(texts(f.tree).includes("▾ team-delivery-wiki · Intake 7+ ⚠"));
-  assert.ok(texts(find(f.tree, row)).includes("foo · Intake 4+"));
-  assert.ok(texts(find(f.tree, row)).includes("Incoming —  Pending —  Held —  Notes 4"));
-  assert.ok(texts(find(f.tree, row)).includes("Now 1  Next 2  Later —  Parked 0"));
-  assert.ok(kit.walk(find(f.tree, row)).some(n => n.style.tooltip?.[0].includes("Other bus target")));
-  assert.ok(kit.walk(find(f.tree, wiki + "-project-0")).some(n => n.style.tooltip?.[0].includes("Missing lane")));
-  f.event(row, "on_click");
-  assert.deepEqual(kit.plain(f.calls.pop()), ["agent.focus", { terminal: "S" }]);
-  add("S2", { cwd: "/vault", labels: { role: "supervisor" } }); f.render();
-  assert.equal(holding(find(f.tree, "card-S"), "team-delivery-wiki"), null);
-  assert.equal(find(f.tree, wiki + "-project-0").handlers.on_click, undefined);
-  f.event(row, "on_click");
-  assert.deepEqual(kit.plain(f.calls.pop()), ["space.select", { id: "s1" }]);
-  spaces.push({ id: "s2", machine: null, name: "foo", tabs: [] }); f.render();
-  assert.equal(find(f.tree, row).handlers.on_click, undefined);
-  f.terms[0].cwd = "/vault/projects/foo"; f.render(); f.event(row, "on_click");
-  assert.deepEqual(kit.plain(f.calls.pop()), ["agent.focus", { terminal: "S" }]);
-  f.event(wiki, "on_click"); f.render(); assert.equal(find(f.tree, row), null);
-  f.event("delivery-local", "on_click"); f.render(); assert.equal(find(f.tree, wiki), null);
-  assert.equal(f.context.loadDelivery(null).collapsed, true);
-  assert.equal(executions, 0);
-});
-
-test("bounded Delivery Wikis stay outside list placement, reveal indices and search", () => {
-  const f = fixture(), data = fleetData();
-  f.add("A").focused = true; f.add("B", "working"); f.mod.listH = 600;
-  data.wikis = Array.from({ length: 20 }, (_, i) => ({ ...data.wikis[0], vault: "/vault" + i }));
-  f.mod.delivery.hosts.get(null).snapshot = { ...data, received_at_ms: f.now };
-  f.render();
-  const panel = find(f.tree, "delivery-wikis");
-  assert.deepEqual(panel.style.max_h, [180]); assert.ok(panel.style.overflow_y_scroll);
-  assert.deepEqual([panel.style.pt, panel.style.pb], [undefined, undefined]);
-  assert.equal(find(find(f.tree, "inbox-list"), "delivery-wikis"), null);
-  assert.ok(find(panel, "delivery-local-wiki-19-project-1"));
-  const measure = () => {
-    f.mod.requestReveal("A", f.cx); f.render();
-    const index = f.reveals.at(-1);
-    assert.ok(find(inboxChildren(f.tree)[index], "card-A"));
-    return { index, count: inboxChildren(f.tree).length, positions: [...f.mod.motion.at].map(([key, p]) => [key, p.y]) };
-  };
-  const expanded = measure();
-  f.event("delivery-toggle", "on_click"); f.render(); assert.deepEqual(measure(), expanded);
-  f.event("delivery-toggle", "on_click"); f.mod.listH = 450; f.render();
-  assert.equal(f.mod.motion.at.get("m:working").y, 450 - 8 - 33);
-  assert.equal(f.mod.motion.at.get("A").y, new Map(expanded.positions).get("A"));
-  f.mod.inline.query = "A"; f.render(); assert.equal(find(f.tree, "delivery-wikis"), null);
-});
-
-test("delivery starts from saved roots, avoids empty snapshots and stops when roots are removed", async () => {
-  const calls = [];
-  const f = fixture({
-    localStorage: { getItem: key => key === "delivery.preferences.null" ? '{"roots":["/root"]}' : null, setItem() {} },
-    exec: async (_, args) => { calls.push(args[1]); return fleetResult({ ...fleetData(), wikis: [], diagnostics: [] }); },
-  });
-  await finishFleet(f);
-  assert.deepEqual(calls, ["--root"]);
-  f.render(f.now + 60000); await finishFleet(f);
-  assert.ok(texts(f.tree).includes("No wikis found"));
-  assert.equal(calls.length, 1);
-  f.render(f.now + 240000); await finishFleet(f);
-  assert.deepEqual(calls, ["--root", "--root"]);
-  f.mod.delivery.configure(null, { roots: [] }, f.cx);
-  f.render(f.now + 300000); await finishFleet(f);
-  assert.equal(calls.length, 2);
-  assert.equal(f.mod.delivery.hosts.get(null).snapshot, null);
-});
-
-test("delivery settings hold keyboard mode only while an open input has focus", () => {
-  const f = fixture();
-  f.render();
-  for (const close of ["settings", "save"]) {
-    f.event("delivery-local-settings", "on_click"); f.render();
-    const editor = f.mod.delivery.hosts.get(null).editor;
-    for (const key of ["root", "filter", "maxDepth", "cliPath"]) {
-      editor[key].heard.focus({}, f.cx);
-      assert.ok(f.mod.fs.hold());
-      editor[key].heard.blur({}, f.cx);
-      assert.ok(!f.mod.fs.hold());
-    }
-    editor.root.heard.focus({}, f.cx);
-    f.event("delivery-local-" + close, "on_click"); f.render();
-    assert.ok(!f.mod.fs.hold());
-  }
-});
-
-test("delivery keeps local discovery ready even with an unavailable local layout", async () => {
-  const calls = [];
-  const f = fixture({
-    machines: () => [{ name: null, layout: "unavailable" }],
-    exec: async (_, args, options) => { calls.push([options.on, args[1]]); return fleetResult(fleetData()); },
-  });
-  f.mod.delivery.configure(null, { roots: ["/root"] }, f.cx);
-  await finishFleet(f);
-  assert.deepEqual(calls, [[null, "--root"]]);
-});
-
-test("delivery distinguishes a missing CLI from failures inside the CLI", async () => {
-  const missing = "CLI not found · Check CLI path in Settings";
-  for (const [result, expected, cliPath = "custom-tool"] of [
-    [{ code: 127 }, missing],
-    [Object.assign(Error("launch failed"), { code: "ENOENT" }), missing],
-    [Error("spawn custom-tool ENOENT"), missing],
-    [Error('Failed to start "/my tools/wiki": No such file or directory'), missing, "/my tools/wiki"],
-    [Error('Failed to start "delivery-wiki": program not found'), missing, "delivery-wiki"],
-    [Error("Failed to start delivery-wiki: The system cannot find the file specified"), missing, "delivery-wiki"],
-    [Error("spawn other-tool ENOENT"), "spawn other-tool ENOENT"],
-    [{ code: 1, stderr: "Cannot find module config" }, "Cannot find module config"],
-    [{ code: 1, stderr: "spawn custom-tool ENOENT" }, "spawn custom-tool ENOENT"],
-  ]) {
-    const f = fixture({ exec: async () => { if (result instanceof Error) throw result; return result; } });
-    f.mod.delivery.configure(null, { roots: ["/root"], cliPath }, f.cx);
-    await finishFleet(f);
-    assert.equal(f.mod.delivery.hosts.get(null).error, expected);
-  }
-});
-
-test("delivery folds Windows drive and UNC paths but respects POSIX case", () => {
-  const { deliveryMatch } = fixture().context, { wikis } = fleetData();
-  const match = (vault, cwd) => deliveryMatch({ machine: null, cwd, labels: { role: "driver" } },
-    {}, null, [{ ...wikis[0], vault }]);
-  assert.equal(match("c:\\Work\\vault", "C:\\work\\Vault\\Projects\\FOO").project, "foo");
-  assert.equal(match("\\\\Server\\Share", "//server/share/projects/foo").project, "foo");
-  assert.equal(match("/tmp/Vault", "/tmp/vault/projects/foo"), null);
-});
-
-test("delivery infers hosts for local cards, space and Supervisor focus, and remote addresses", () => {
-  const spaces = [{ id: "s1", name: "One", tabs: [] }];
-  const f = fixture({ spaces: () => spaces });
-  for (const host of [null, "KVM"]) f.mod.delivery.hosts.get(host).snapshot = { ...fleetData(), received_at_ms: f.now };
-  f.add("A");
-  Object.assign(f.terms[0], { cwd: "/vault/projects/foo", labels: { role: "driver" } });
-  const row = "delivery-local-wiki-0-project-1";
-  f.render();
-  assert.ok(holding(find(f.tree, "card-A"), "foo"));
-  f.event(row, "on_click");
-  assert.deepEqual(kit.plain(f.calls.pop()), ["space.select", { id: "s1" }]);
-  f.terms[0].labels.role = "supervisor";
-  f.render(); f.event(row, "on_click");
-  assert.deepEqual(kit.plain(f.calls.pop()), ["agent.focus", { terminal: "A" }]);
-
-  const terminal = { ...f.terms[0], address: "KVM/t1" };
-  const links = f.context.deliveryLinks(f.mod.delivery.hosts, { all: [terminal], every: [], sp: [] });
-  assert.equal(links.get(terminal.address).wiki, f.mod.delivery.hosts.get("KVM").snapshot.wikis[0]);
-  assert.equal(f.context.resolveAgentContext(terminal, { machine: "KVM" }, links).label, "foo");
-  assert.equal(f.context.resolveAgentContext(terminal, spaces[0], links), null);
-});
-
-function trainFleet(state = "running") {
-  const data = fleetData(state), p = data.wikis[0].projects[0];
-  p.train = { state, reason: "runner.lock", paused: true, wave: 0, max_waves: 10, waves_remaining: 0, deadline_ms: 0 };
-  p.budget = { paused: true, daily_usd: { used: 0, cap: null }, weekly_usd: { used: 8.25, cap: 10 }, signals: [
-    { window: "weekly", metric: "usd", level: "warning", used: 8.25, cap: 10, percentage: 82.5 },
-    { window: "daily", metric: "runs", level: "paused", used: 5, cap: 4, percentage: 125 },
-  ] };
-  return data;
-}
-
-test("fleet validates nullable train and rolling budget evidence without coercion", () => {
-  const { parseFleet } = fixture().context;
-  for (const state of ["running", "held", "ready", "crashed", "ended", "idle", "unverified"]) {
-    const data = trainFleet(state);
-    assert.deepEqual(kit.plain(parseFleet(JSON.stringify(data)).wikis), data.wikis);
-  }
-  const nullable = fleetData();
-  nullable.wikis[0].projects[0].train.paused = null;
-  assert.deepEqual(kit.plain(parseFleet(JSON.stringify(nullable)).wikis), nullable.wikis);
-  for (const [path, invalid] of Object.entries({
-    train: [{}], budget: [{}], "train.state": ["unknown", null], "train.reason": [" ", 1],
-    "train.paused": [0], "train.wave": [-1, "0"], "train.max_waves": [0, 1.5],
-    "train.waves_remaining": [-1], "train.deadline_ms": [0.5, 1e17, "0"],
-    "budget.paused": [null, 1], "budget.signals": [null, {}, [null]],
-    "budget.daily_usd.used": [null, -1], "budget.weekly_usd.cap": [0, "4"],
-    "budget.signals.0.window": ["month"], "budget.signals.0.metric": ["time"],
-    "budget.signals.0.level": ["ok"], "budget.signals.0.used": [null, -1],
-    "budget.signals.0.cap": [null, 0], "budget.signals.0.percentage": ["80", -1],
-  })) for (const value of [undefined, ...invalid]) {
-    const data = trainFleet(), keys = path.split("."), field = keys.pop();
-    keys.reduce((obj, key) => obj[key], data.wikis[0].projects[0])[field] = value;
-    assert.throws(() => parseFleet(JSON.stringify(data)), /Invalid fleet-status/, path);
-  }
-});
-
-test("delivery rows distinguish train state, pause, zero, unavailable values and budget signals", () => {
-  const f = fixture(), host = f.mod.delivery.hosts.get(null);
-  for (const state of ["running", "held", "ready", "crashed", "ended", "idle", "unverified"]) {
-    host.snapshot = trainFleet(state);
-    f.render();
-    assert.ok(texts(f.tree).includes("Train " + state));
-  }
-  const data = host.snapshot = trainFleet(), p = data.wikis[0].projects[0];
-  const row = () => find(f.render(), "delivery-local-wiki-0-project-0");
-  const tip = text => holding(row(), text).style.tooltip[0];
-  assert.equal(tip("Train running"), "runner.lock");
-  for (const label of ["Paused yes", "W0 · 0/10w · 0m00s", "Budget paused", "daily USD $0.00 / —",
-    "weekly USD $8.25 / $10.00", "weekly usd warning $8.25 / $10.00 82.5%", "daily runs paused 5 / 4 125%"])
-    assert.equal(tip(label).startsWith(label), true, label);
-  p.budget.signals.pop();
-  assert.ok(!texts(row()).some(s => s.includes("runs")));
-  p.train = { ...fleetData("unverified").wikis[0].projects[0].train, paused: null };
-  p.budget = null;
-  data.diagnostics = ["bus", "bindings", "records_root", "budget", "runner.lock", "train", "grant", "paused"]
-    .map(field => ({ vault: "/vault", project: ["bus", "bindings"].includes(field) ? null : "wiki", field, reason: field }));
-  assert.ok(texts(row()).includes("W— · —/—w · —"));
-  assert.equal(tip("Train unverified"), "grant");
-  assert.equal(tip("Paused —"), "paused");
-  assert.equal(tip("Budget —"), "budget");
-  data.diagnostics.pop();
-  assert.equal(tip("Paused —"), "grant");
-  p.train.reason = "grant";
-  assert.equal(tip("Train unverified"), "grant");
-  p.train = null;
-  for (const expected of ["grant", "train", "runner.lock"]) {
-    assert.equal(tip("Train —"), expected);
-    data.diagnostics.pop();
-  }
-  data.diagnostics.pop();
-  for (const expected of ["records_root", "bindings", "Unavailable"]) {
-    for (const label of ["Train —", "Paused —", "Budget —"]) assert.equal(tip(label), expected);
-    data.diagnostics.pop();
-  }
-});
-
-test("delivery countdown rounds up, carries minutes and warns only below one fifth of known waves", () => {
-  const { deliveryCountdown, deliveryWaveWarning } = fixture().context;
-  for (const [ms, text] of [[null, "—"], [-1, "0m00s"], [0, "0m00s"], [1, "0m01s"], [60001, "1m01s"],
-    [3599000, "59m59s"], [3600000, "1h00m"], [3600001, "1h01m"], [7199999, "2h00m"]]) {
-    const clock = deliveryCountdown(ms, 0);
-    assert.equal(clock.text, text);
-    if (ms > 0) {
-      assert.equal(deliveryCountdown(ms, clock.next - 1).text, text);
-      assert.notEqual(deliveryCountdown(ms, clock.next).text, text);
-    } else assert.equal(clock.next, Infinity);
-  }
-  for (const [left, max, expected] of [[0, 0, false], [0, null, false], [null, 10, false], [2, 10, false],
-    [1, 10, true], [0, 10, true]]) {
-    assert.equal(deliveryWaveWarning({ waves_remaining: left, max_waves: max }), expected);
-  }
-});
-
-test("delivery ticks only for changed expanded clocks, resume after search and stop on expiry without polling", () => {
-  let checking = false, visible = true, hidden = false, calls = 0;
-  const f = fixture({ machines: () => [], checking: () => checking, exec: () => { calls++; } });
-  f.context.window = Object.assign(() => ({ active: false, visible }), f.context.window);
-  f.context.layout = () => ({ id: "sidebar", hidden: f.hidden, children: [{ id: "sidebar-lists", active: f.mode, hidden }] });
-  const host = f.mod.delivery.hosts.get(null);
-  host.snapshot = trainFleet();
-  const train = host.snapshot.wikis[0].projects[0].train;
-  const tick = (ms, expected) => {
-    f.now += ms;
-    f.notified = false;
-    f.watches.find(w => w.ms === 1000).fn(f.cx);
-    assert.equal(f.notified, expected);
-  };
-  train.deadline_ms = f.now + 3605000;
-  f.render(); tick(4000, false); tick(1000, true);
-  f.render(); tick(1000, true);
-  train.deadline_ms = f.now + 30000;
-  for (const guard of [v => checking = v, v => visible = !v, v => f.hidden = v, v => hidden = v,
-    v => f.mode = v ? "lists" : "inbox", v => f.mod.deliveryHidden = v, v => host.prefs.collapsed = v,
-    v => v ? host.folded.add("/vault") : host.folded.delete("/vault"), v => f.mod.inline.query = v ? "foo" : ""]) {
-    f.render(); guard(true); tick(1000, false); guard(false); tick(0, true);
-  }
-  f.mod.inline.query = "foo"; f.render(); tick(1000, false);
-  f.mod.inline.query = "";
-  assert.ok(texts(f.render()).includes("W0 · 0/10w · 0m20s"));
-  tick(20000, true);
-  assert.ok(texts(f.render()).includes("W0 · 0/10w · 0m00s"));
-  tick(1000, false);
-  assert.equal(calls, 0);
-});
-
-test("Supervisor names are anchored, role-aware and scoped to live terminals on the project host", () => {
-  const { deliveryMatch } = fixture().context, { wikis } = fleetData();
-  const match = (name, fields = {}) => deliveryMatch({ name, machine: "KVM", state: "live",
-    cwd: "/vault/projects/foo", ...fields }, {}, "KVM", wikis);
-  for (const name of ["supervisor-1", "SUP-2"]) assert.equal(match(name).role, "supervisor");
-  for (const name of ["support-1", "other-supervisor-1", "sup-driver-1", "supervisor-driver-1"])
-    assert.equal(match(name), null);
-  assert.equal(match("sup-1", { labels: { role: "driver" } }).role, "driver");
-  for (const fields of [{ state: "ended" }, { machine: null }, { cwd: "/vault" }, { cwd: "/vault/projects/Foo" }])
-    assert.equal(match("sup-1", fields), null);
-  for (const vault of ["D:/Work", "//Server/Share"]) {
-    wikis[0].vault = vault;
-    assert.equal(match("sup-1", { cwd: vault.toLowerCase().replaceAll("/", "\\") + "\\Projects\\FOO" }).project, "foo");
-  }
-});
-
-test("Focus Supervisor isolates events, resolves each tier and preserves the row's space fallback", () => {
-  const spaces = [{ id: "s1", name: "Local", folder: "/vault/projects/foo", tabs: [] }, { id: "remote", name: "foo", machine: "KVM", tabs: [] }];
-  const f = fixture({ spaces: () => spaces });
-  for (const host of [null, "KVM"]) f.mod.delivery.hosts.get(host).snapshot = fleetData();
-  const row = "delivery-local-wiki-0-project-1";
-  const click = (expected, tip, id = row) => {
-    const button = find(f.render(), id + "-supervisor");
-    assert.equal(button.style.accessibility_label[0], "Focus Supervisor");
-    assert.match(button.style.tooltip[0], tip);
-    let stopped = 0;
-    const cx = { stop_propagation() { stopped++; } };
-    kit.fire(button, "on_mouse_down:left", {}, cx);
-    kit.fire(button, "on_click", {}, cx);
-    assert.equal(stopped, 2);
-    assert.deepEqual(kit.plain(f.calls.splice(0)), expected ? [expected] : []);
-  };
-  const space = ["space.select", { id: "s1" }];
-  click(space, /matching space/);
-  spaces.push({ id: "second", name: "foo", tabs: [] });
-  click(null, /unique matching space/);
-  spaces.pop();
-  const add = (address, cwd, machine = null, state = "live") => {
-    f.add(address);
-    Object.assign(f.terms.at(-1), { machine, cwd, state, labels: { role: "supervisor" } });
-  };
-  add("old", "/vault/projects/foo", null, "ended");
-  add("KVM/S", "/vault/projects/foo", "KVM");
-  click(space, /matching space/);
-  click(["agent.focus", { terminal: "KVM/S" }], /live Supervisor/, "delivery-remote-KVM-wiki-0-project-1");
-  add("shared", "/vault");
-  click(["agent.focus", { terminal: "shared" }], /live Supervisor/);
-  add("other", "/vault");
-  click(null, /Multiple live Supervisors/);
-  f.event(row, "on_click");
-  assert.deepEqual(kit.plain(f.calls.splice(0)), [space]);
-  add("project", "/vault/projects/foo");
-  click(["agent.focus", { terminal: "project" }], /live Supervisor/);
-  add("duplicate", "/vault/projects/foo");
-  click(null, /Multiple live Supervisors/);
-});

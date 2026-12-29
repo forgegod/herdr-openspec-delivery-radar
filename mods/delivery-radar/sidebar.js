@@ -17,3 +17,7 @@ export function toggleLeft(w, root, zoom = 1) {
   const lights = w?.platform === "macos" && w.titlebar === "none" && !w.fullscreen && root?.traffic_lights;
   return lights ? (root.traffic_lights[0] + 66) / zoom - 4 : 8;
 }
+
+export function sidebarSelection(stack) {
+  return stack?.active ?? "inbox";
+}
