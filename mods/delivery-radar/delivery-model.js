@@ -7,37 +7,55 @@ export function wikiName(wiki) {
   return wiki.alias.split(/[\\/]/).filter(Boolean).pop() || wiki.alias;
 }
 
-export function deliveryReason(diagnostics, vault, project, field) {
-  const reason = (key, name) => diagnostics.find(d => d.vault === vault && d.project === key && d.field === name)?.reason;
-  const sources = {
-    train: ["grant", "train", "runner.lock"], paused: ["paused", "grant"], budget: ["budget"],
-  }[field];
-  if (sources) {
-    for (const key of sources) {
-      const own = reason(project, key);
-      if (own) return own;
-    }
-    return reason(project, "records_root") || reason(null, "bindings") || "Unavailable";
-  }
-  const linked = field === "pending" ? "held" : field === "held" ? "pending" : null;
-  return reason(project, field) || (linked && reason(project, linked))
-    || (intakeFields.includes(field) && reason(project, field === "pending_notes" ? "records_root" : "bus"))
-    || (field === "pending_notes" && reason(null, "bindings"))
-    || reason(null, "bus") || reason(null, "bindings") || "Unavailable";
+export function deliveryIssue(d) {
+  if (d.project === null) return true;
+  if (d.severity != null && (typeof d.severity !== "string" || d.severity.trim().toLowerCase() !== "info")) return true;
+  // Legacy missing/invalid and missing/oversized reports cannot establish absence.
+  if (d.field === "bus" && d.reason === "Other bus target") return false;
+  return !(d.field === "train" && d.reason === "handover-without-grant");
 }
 
-export function deliveryIntake(wiki, diagnostics, projects = wiki.projects) {
+function deliveryEvidence(diagnostics, vault, project, field) {
+  const sources = {
+    train: ["grant", "train", "runner.lock", "records_root"],
+    paused: ["paused", "grant", "records_root"], budget: ["budget", "records_root"],
+    pending_notes: ["pending_notes", "records_root"],
+    incoming: ["incoming", "bus"], pending: ["pending", "held", "bus"], held: ["held", "pending", "bus"],
+  }[field] || [field];
+  const candidates = sources.map(key => [project, key]);
+  if (sources.includes("bus")) candidates.push([null, "bus"]);
+  candidates.push([null, "bindings"]);
+  let info;
+  for (const [owner, key] of candidates) {
+    for (const d of diagnostics) {
+      if (d.vault !== vault || d.project !== owner || d.field !== key) continue;
+      if (deliveryIssue(d)) return d;
+      info ??= d;
+    }
+  }
+  return info;
+}
+
+export function deliveryReason(diagnostics, vault, project, field, fallback = "Unavailable") {
+  return deliveryEvidence(diagnostics, vault, project, field)?.reason || fallback;
+}
+
+export function deliveryIntake(wiki, diagnostics, projects = wiki.projects, issues = []) {
   let total = 0, unknown = false;
-  const details = [];
+  const details = [], evidence = new Set(issues);
   for (const { project, inbox } of projects) {
     const parts = intakeFields.map(field => {
       const value = inbox[field];
-      if (value === null) unknown = true;
-      else total += value;
-      return field + " " + (value ?? deliveryReason(diagnostics, wiki.vault, project, field));
+      if (value === null) {
+        unknown = true;
+        const source = deliveryEvidence(diagnostics, wiki.vault, project, field);
+        if (source) evidence.add(source);
+      } else total += value;
+      return field + " " + (value ?? "—");
     });
     details.push(project + " · " + parts.join(", "));
   }
+  for (const d of evidence) details.push([d.project, d.field, d.reason].filter(Boolean).join(" · "));
   return { label: unknown ? (total ? total + "+" : "—") : String(total), tooltip: details.join("\n") };
 }
 
