@@ -3825,6 +3825,8 @@ test("delivery rows distinguish train state, pause, zero, unavailable values and
   assert.equal(tip("Budget —"), "budget");
   data.diagnostics.pop();
   assert.equal(tip("Paused —"), "grant");
+  p.train.reason = "grant";
+  assert.equal(tip("Train unverified"), "grant");
   p.train = null;
   for (const expected of ["grant", "train", "runner.lock"]) {
     assert.equal(tip("Train —"), expected);

@@ -28,11 +28,11 @@ Expand a wiki to see each project's **Now**, **Next**, **Later** and **Parked** 
 
 **Train** shows running, held, ready, crashed, ended, idle or unverified. Hover for the reason. **Paused** is independent, so a running train can also be paused. **W3 · 1/10w · 4m05s** means wave 3, one of ten waves remaining and about four minutes left. The pill warns only when fewer than 20% of known waves remain. The countdown uses the host deadline and your local clock, so clock skew or stale data can affect it. It is informational and stops at **0m00s**. A time-percentage warning needs a reliable total duration from the CLI.
 
-**Budget** shows pause status and rolling daily and weekly USD usage / cap. **—** means unavailable, including a missing cap in **$0.00 / —**. Warning and pause signals show the window, metric, level, usage / cap and percentage. Run totals and caps appear only in run signals. A run cap may still apply when no signal appears.
+**Budget** shows pause status and rolling daily and weekly USD usage / cap. The dash after the slash in **$0.00 / —** means no USD cap is configured. **Budget —** means budget telemetry is unavailable. Warning and pause signals show the window, metric, level, usage / cap and percentage. Run totals and caps appear only in run signals. A run cap may still apply when no signal appears.
 
 **Focus Supervisor** looks on the same host for a live project Supervisor first, then a Supervisor labelled at the shared wiki root. Project terminals can use the supervisor role or a name starting with `supervisor-` or `sup-`. An explicit driver role takes precedence. If the first matching group has several Supervisors, the button stays disabled. With no Supervisor, it selects a unique matching space or stays disabled. Hover for the reason.
 
-Clicking the project row still allows a matching space when ambiguous shared-root links are hidden. A single shared Supervisor’s card shows the wiki name. Other matched Supervisor and Driver cards show the project key.
+Clicking a project row focuses its unique live Supervisor or, failing that, a unique matching space on the same host, and does nothing if the target is ambiguous. The row can still focus a unique matching space when ambiguous shared-root links are hidden. A single shared Supervisor’s card shows the wiki name. Other matched Supervisor and Driver cards show the project key.
 
 **Refresh** repeats discovery. Hidden views defer refresh until visible. **Observed** shows the host timestamp in UTC. **Stale** means three minutes have passed since local receipt. An offline host or failed request can leave its last reading visible. Only preferences persist. Discovery and counts stay in memory, and the panel never writes to the wikis.
 

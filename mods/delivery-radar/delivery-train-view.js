@@ -23,7 +23,7 @@ export function drawDeliveryTrain(row, { train, budget }, reason, now, t) {
     div().text_size(11).truncate().text_color(color).tooltip(tip).child(text);
   const state = train?.state ?? "—";
   const evidence = !train || state === "unverified" ? reason("train") : null;
-  const tip = [evidence, train?.reason].filter(Boolean).join(" · ") || state;
+  const tip = [...new Set([evidence, train?.reason].filter(Boolean))].join(" · ") || state;
   const paused = train?.paused;
   row.child(h_flex().gap(6).items_center()
     .child(line("Train " + state, tip, t.foreground))
