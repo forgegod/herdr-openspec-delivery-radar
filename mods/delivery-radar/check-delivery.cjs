@@ -1,3 +1,4 @@
+const vm = require("node:vm");
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const { kit, find, texts, holding, fixture, fleetData, fleetResult, finishFleet, trainFleet } = require("./check-fixture.cjs");
@@ -74,7 +75,7 @@ test("delivery isolates bad responses, labels missing CLI, retains stale evidenc
   for (const host of client.hosts.keys()) client.configure(host, { roots: ["/r"] }, f.cx);
   await finishFleet(f); f.render();
   f.mod.selectView("delivery", f.cx); f.render();
-  assert.ok(texts(f.tree).some(s => /CLI not found.*Settings/.test(s)));
+  assert.ok(texts(f.tree).includes(vm.runInContext("missingCli", f.context)));
   const first = local.snapshot;
   assert.equal(first.received_at_ms, f.now);
   const bad = fleetData(); bad.wikis[0].projects[0].lanes.now = "0";
@@ -84,10 +85,10 @@ test("delivery isolates bad responses, labels missing CLI, retains stale evidenc
     assert.equal(local.snapshot, first); assert.ok(local.error);
   }
   f.render(first.received_at_ms + 179999); assert.equal(local.stale, false);
-  f.render(first.received_at_ms + 180000); assert.ok(texts(f.tree).some(s => /Stale · Observed 1970/.test(s)));
+  f.render(first.received_at_ms + 180000); assert.ok(holding(f.tree, "Stale · updated 3m ago").style.tooltip[0].startsWith("1970"));
   result = fleetResult(fleetData("idle", 4102444800000)); await finishFleet(f); f.render();
   assert.equal(local.error, null); assert.equal(local.stale, false);
-  assert.ok(texts(f.tree).some(s => /Observed 2100/.test(s)));
+  assert.ok(holding(f.tree, "Updated just now").style.tooltip[0].startsWith("2100"));
   f.render(f.now + 180000); assert.equal(local.stale, true);
 });
 
@@ -159,10 +160,14 @@ test("delivery cards and navigation share unambiguous in-memory links, including
   assert.equal(holding(find(f.tree, "card-U"), "foo"), null);
   f.mod.selectView("delivery", f.cx); f.render();
   const wiki = "delivery-local-wiki-0", row = wiki + "-project-1";
-  assert.ok(texts(f.tree).includes("team-delivery-wiki · Intake 7+ ⚠"));
-  assert.ok(texts(find(f.tree, row)).includes("foo · Intake 4+"));
-  assert.ok(texts(find(f.tree, row)).includes("Incoming —  Pending —  Held —  Notes 4"));
-  assert.ok(texts(find(f.tree, row)).includes("Now 1  Next 2  Later —  Parked 0"));
+  const header = find(f.tree, wiki);
+  assert.deepEqual(texts(header), ["team-delivery-wiki", "2 projects", "Intake 7+", "2 issues"]);
+  assert.deepEqual(header.style.h, [28]);
+  assert.match(header.style.tooltip[0], /Missing lane/);
+  assert.ok(kit.walk(header).some(n => n.kind.endsWith("triangle-alert.svg")));
+  assert.ok(texts(find(f.tree, row)).includes("foo"));
+  assert.ok(texts(find(f.tree, row)).includes("Intake 4+ · Incoming —  Pending —  Held —  Notes 4"));
+  assert.deepEqual(texts(find(f.tree, row)).slice(-10, -2), ["Now", "1", "Next", "2", "Later", "—", "Parked", "0"]);
   assert.ok(kit.walk(find(f.tree, row)).some(n => n.style.tooltip?.[0].includes("Other bus target")));
   assert.ok(kit.walk(find(f.tree, wiki + "-project-0")).some(n => n.style.tooltip?.[0].includes("Missing lane")));
   f.event(row, "on_click");
@@ -195,6 +200,7 @@ test("delivery starts from saved roots, avoids empty snapshots and stops when ro
   f.render(f.now + 60000); await finishFleet(f);
   f.mod.selectView("delivery", f.cx); f.render();
   assert.ok(texts(f.tree).includes("No wikis found"));
+  assert.ok(texts(f.tree).includes("Looked for *-delivery-wiki in /root · depth 3"));
   assert.equal(calls.length, 1);
   f.render(f.now + 240000); await finishFleet(f);
   assert.deepEqual(calls, ["--root", "--root"]);
@@ -216,7 +222,7 @@ test("delivery keeps local discovery ready even with an unavailable local layout
 });
 
 test("delivery distinguishes a missing CLI from failures inside the CLI", async () => {
-  const missing = "CLI not found · Check CLI path in Settings";
+  const missing = vm.runInContext("missingCli", fixture().context);
   for (const [result, expected, cliPath = "custom-tool"] of [
     [{ code: 127 }, missing],
     [Object.assign(Error("launch failed"), { code: "ENOENT" }), missing],
@@ -298,14 +304,14 @@ test("delivery rows distinguish train state, pause, zero, unavailable values and
   for (const state of ["running", "held", "ready", "crashed", "ended", "idle", "unverified"]) {
     host.snapshot = trainFleet(state);
     f.render();
-    assert.ok(texts(f.tree).includes("Train " + state));
+    assert.ok(texts(f.tree).includes(state[0].toUpperCase() + state.slice(1)));
   }
   const data = host.snapshot = trainFleet(), p = data.wikis[0].projects[0];
   const row = () => find(f.render(), "delivery-local-wiki-0-project-0");
   const tip = text => holding(row(), text).style.tooltip[0];
-  assert.equal(tip("Train running"), "runner.lock");
-  for (const label of ["Paused yes", "W0 · 0/10w · 0m00s", "Budget paused", "daily USD $0.00 / —",
-    "weekly USD $8.25 / $10.00", "weekly usd warning $8.25 / $10.00 82.5%", "daily runs paused 5 / 4 125%"])
+  assert.equal(tip("Running"), "runner.lock");
+  for (const label of ["Paused", "0", "0 of 10", "Budget paused", "Day $0.00 · no cap",
+    "Week $8.25 / $10.00", "weekly usd warning $8.25 / $10.00 82.5%", "daily runs paused 5 / 4 125%"])
     assert.equal(tip(label).startsWith(label), true, label);
   p.budget.signals.pop();
   assert.ok(!texts(row()).some(s => s.includes("runs")));
@@ -313,22 +319,24 @@ test("delivery rows distinguish train state, pause, zero, unavailable values and
   p.budget = null;
   data.diagnostics = ["bus", "bindings", "records_root", "budget", "runner.lock", "train", "grant", "paused"]
     .map(field => ({ vault: "/vault", project: ["bus", "bindings"].includes(field) ? null : "wiki", field, reason: field }));
-  assert.ok(texts(row()).includes("W— · —/—w · —"));
-  assert.equal(tip("Train unverified"), "grant");
+  assert.equal(texts(row()).filter(s => s === "—").length, 4);
+  assert.deepEqual(kit.walk(row()).filter(n => n.items.includes("—")).map(n => n.style.tooltip[0]),
+    ["grant", "grant", "The train reported no wall-time limit.", "bus"]);
+  assert.equal(tip("Unverified"), "grant");
   assert.equal(tip("Paused —"), "paused");
-  assert.equal(tip("Budget —"), "budget");
+  assert.equal(tip("No budget data"), "budget");
   data.diagnostics.pop();
   assert.equal(tip("Paused —"), "grant");
   p.train.reason = "grant";
-  assert.equal(tip("Train unverified"), "grant");
+  assert.equal(tip("Unverified"), "grant");
   p.train = null;
   for (const expected of ["grant", "train", "runner.lock"]) {
-    assert.equal(tip("Train —"), expected);
+    assert.equal(tip("—"), expected);
     data.diagnostics.pop();
   }
   data.diagnostics.pop();
   for (const expected of ["records_root", "bindings", "Unavailable"]) {
-    for (const label of ["Train —", "Paused —", "Budget —"]) assert.equal(tip(label), expected);
+    for (const label of ["—", "Paused —", "No budget data"]) assert.equal(tip(label), expected);
     data.diagnostics.pop();
   }
 });
@@ -376,9 +384,9 @@ test("delivery ticks only for changed expanded clocks, resume after search and s
   }
   f.mod.inline.query = "foo"; f.render(); tick(2000, false);
   f.mod.inline.query = "";
-  assert.ok(texts(f.render()).includes("W0 · 0/10w · 0m20s"));
+  assert.ok(texts(f.render()).includes("0m20s"));
   tick(20000, true);
-  assert.ok(texts(f.render()).includes("W0 · 0/10w · 0m00s"));
+  assert.ok(texts(f.render()).includes("0m00s"));
   tick(1000, false);
   assert.equal(calls, 0);
 });
@@ -439,4 +447,236 @@ test("Focus Supervisor isolates events, resolves each tier and preserves the row
   click(["agent.focus", { terminal: "project" }], /live Supervisor/);
   add("duplicate", "/vault/projects/foo");
   click(null, /Multiple live Supervisors/);
+});
+
+test("attention ranks state, pause, warning and name ties without conflating the 20% boundary", () => {
+  const { deliveryRank, deliveryOrder } = fixture().context;
+  const rank = (state, train = {}, budget) => deliveryRank({ train: { state, ...train }, budget });
+  for (const [state, expected] of Object.entries({ crashed: 0, held: 1, running: 4, ready: 5, ended: 6, idle: 7, unverified: 8 }))
+    assert.equal(rank(state), expected);
+  assert.equal(deliveryRank({ train: null }), 8);
+  assert.equal(rank("running", { paused: true }), 2);
+  assert.equal(rank("ready", {}, { paused: true }), 2);
+  assert.equal(rank("held", {}, { paused: true }), 1);
+  for (const level of ["warning", "paused"])
+    assert.equal(rank("running", {}, { signals: [{ level }] }), 3);
+  assert.equal(rank("running", { waves_remaining: 2, max_waves: 10 }), 4);
+  assert.equal(rank("running", { waves_remaining: 1, max_waves: 10 }), 3);
+  assert.ok(deliveryOrder({ project: "a" }, { project: "b" }) < 0);
+});
+
+for (const sort of ["attention", "name"]) test("Overview caps across hosts and Delivery orders each wiki by " + sort, () => {
+  const f = fixture();
+  f.mod.cockpit.sort = sort;
+  const project = (name, state) => {
+    const p = fleetData(state).wikis[0].projects[0];
+    p.project = name;
+    p.train.deadline_ms = f.now + 245000;
+    return p;
+  };
+  const wiki = (vault, ...projects) => ({ vault, alias: vault, projects });
+  const a = wiki("/a", project("Alpha", "running"), project("Zulu", "crashed"), project("Beta", "idle"));
+  const b = wiki("/b", project("Delta", "running"), project("Echo", "held"));
+  const c = wiki("/c", project("Foxtrot", "running"), project("Victor", "crashed"));
+  const local = f.mod.delivery.hosts.get(null), remote = f.mod.delivery.hosts.get("KVM");
+  local.snapshot = { ...fleetData(), wikis: [a, b] };
+  remote.snapshot = { ...fleetData(), wikis: [c] };
+  const names = () => Array.from({ length: 4 }, (_, i) => texts(find(f.tree, "cockpit-train-" + i))[0]);
+  for (const [mode, extra] of [["active", 2], ["all", 3]]) {
+    f.mod.cockpit.trains = mode;
+    f.render();
+    assert.deepEqual(names(), ["Victor", "Zulu", "Echo", "Alpha"]);
+    assert.ok(texts(f.tree).includes("Show " + extra + " more in Delivery"));
+    assert.deepEqual(Array.from(f.mod.deliveryClocks, entry => entry.wiki.vault), ["/c", "/a", "/b", "/a"]);
+    assert.match(find(f.tree, "cockpit-train-0").style.tooltip[0], /KVM.*c.*Victor/);
+  }
+  f.event("cockpit-trains-more", "on_click");
+  f.render();
+  assert.equal(f.mod.cockpit.view, "delivery");
+  for (const [id, first, urgent] of [["local-wiki-0", "Alpha", "Zulu"], ["local-wiki-1", "Delta", "Echo"],
+    ["remote-KVM-wiki-0", "Foxtrot", "Victor"]]) {
+    const items = find(f.tree, "delivery-board").items;
+    const start = items.findIndex(n => n.key === "delivery-" + id);
+    assert.equal(texts(items[start + 1])[0], sort === "name" ? first : urgent);
+  }
+  assert.equal(f.mod.deliveryClocks.length, 7);
+  f.event("delivery-local-wiki-0", "on_click"); f.render();
+  assert.equal(f.mod.deliveryClocks.length, 4);
+  assert.equal(a.projects[0].project, "Alpha");
+});
+
+test("compact wave facts, pause evidence, budget priorities, strip totals and focus", () => {
+  const f = fixture({ spaces: () => [{ id: "s1", name: "wiki", tabs: [] }],
+    theme: () => ({ ansi1: "#ff0000", blocked: "#ffff00" }) });
+  const host = f.mod.delivery.hosts.get(null);
+  host.prefs.roots = ["/root"];
+  const data = host.snapshot = trainFleet(), p = data.wikis[0].projects[0];
+  Object.assign(p.train, { wave: 3, waves_remaining: 1, paused: null, deadline_ms: f.now + 245000 });
+  data.diagnostics.push({ vault: "/vault", project: "wiki", field: "paused", reason: "Unknown grant" });
+  const card = () => find(f.render(), "cockpit-train-0");
+  assert.deepEqual(texts(card()), ["wiki", "Running", "Paused —", "Wave 3", "1 of 10 left", "4m05s left",
+    "daily runs paused 5 / 4 125%"]);
+  assert.equal(holding(card(), "Paused —").style.tooltip[0], "Unknown grant");
+  let stopped = 0;
+  kit.fire(card(), "on_click", {}, { stop_propagation() { stopped++; } });
+  assert.equal(stopped, 1);
+  assert.deepEqual(kit.plain(f.calls.pop()), ["space.select", { id: "s1" }]);
+  const { signals } = p.budget;
+  signals[0].percentage = 200;
+  signals.push({ ...signals[1], window: "weekly" });
+  assert.match(texts(card()).at(-1), /^daily runs paused/);
+  signals[2].percentage++;
+  assert.match(texts(card()).at(-1), /^weekly runs paused/);
+  signals.length = 1;
+  p.budget.paused = true;
+  const pausedCard = card();
+  const warning = "Budget paused · weekly usd warning $8.25 / $10.00 200%";
+  assert.equal(texts(pausedCard).at(-1), warning);
+  assert.equal(holding(pausedCard, warning).style.text_color[0], "#ff0000");
+  p.budget.paused = false;
+  assert.match(texts(card()).at(-1), /^weekly usd warning/);
+  signals.length = 0;
+  p.budget.daily_usd = { used: 2, cap: 3 };
+  assert.equal(texts(card()).at(-1), "Week $8.25 / $10.00");
+  p.budget.daily_usd.cap = p.budget.weekly_usd.cap = null;
+  assert.equal(texts(card()).at(-1), "Day $2.00 · Week $8.25");
+  p.train = fleetData("running").wikis[0].projects[0].train;
+  assert.ok(texts(card()).includes("No wave data"));
+  f.mod.cockpit.trains = "off";
+  p.inbox = { incoming: 0, pending: 0, held: 0, pending_notes: 0 };
+  const strip = () => texts(find(f.render(), "cockpit-strip")).slice(-4);
+  assert.deepEqual(strip(), ["1", "Trains", "4+", "Intake"]);
+  assert.equal(card(), null);
+  assert.equal(f.mod.deliveryClocks.length, 0);
+  data.wikis[0].projects[1].inbox.pending_notes = null;
+  assert.equal(strip()[2], "—");
+  data.wikis[0].projects.pop();
+  assert.equal(strip()[2], "0");
+});
+
+test("wave and budget gauges clamp independently and keep deadline and cap explanations", () => {
+  const f = fixture({ theme: () => ({ working: "#00ff00", blocked: "#ffff00", ansi1: "#ff0000" }) });
+  const data = f.mod.delivery.hosts.get(null).snapshot = trainFleet(), p = data.wikis[0].projects[0];
+  f.mod.selectView("delivery", f.cx);
+  const id = "delivery-local-wiki-0-project-0";
+  const gauge = key => find(f.render(), id + "-" + key)?.style;
+  for (const [left, max, width, color] of [[0, 10, "0%", "#ffff00"], [1, 10, "10%", "#ffff00"],
+    [2, 10, "20%", "#00ff00"], [12, 10, "100%", "#00ff00"], [null, 10, "0%", "#00ff00"], [3, null, "0%", "#00ff00"]]) {
+    Object.assign(p.train, { waves_remaining: left, max_waves: max });
+    const bar = gauge("waves");
+    assert.deepEqual([bar.h[0], bar.w[0], bar.bg[0], bar.transition[0]], [4, width, color, "width"]);
+  }
+  assert.equal(gauge("weekly").w[0], "82.5%");
+  assert.equal(gauge("weekly").bg[0], "#ffff00");
+  assert.equal(holding(f.tree, "daily runs paused 5 / 4 125%").style.text_color[0], "#ff0000");
+  assert.equal(gauge("daily"), undefined);
+  assert.match(holding(f.tree, "Day $0.00 · no cap").style.tooltip[0], /run cap/);
+  assert.equal(holding(f.tree, "0m00s").style.tooltip[0], new Date(0).toISOString());
+  p.train.deadline_ms = null;
+  p.budget.weekly_usd.used = 15;
+  assert.equal(gauge("weekly").w[0], "100%");
+  assert.ok(kit.walk(f.tree).some(n => n.style.tooltip?.[0] === "The train reported no wall-time limit."));
+});
+
+test("per-machine onboarding, local collapse recovery, errors and host-specific settings", () => {
+  const machines = [{ name: "KVM", layout: "ready" }, { name: "Lab", layout: "ready" }];
+  const f = fixture({ machines: () => machines });
+  const local = f.mod.delivery.hosts.get(null), remote = f.mod.delivery.hosts.get("KVM");
+  f.mod.selectView("delivery", f.cx);
+  const calls = [];
+  f.context.openSettings = (view, host, cx) => {
+    assert.equal(view, f.mod); assert.equal(cx, f.cx); calls.push(host);
+  };
+  const setup = (id, host, label) => {
+    assert.ok(texts(find(f.render(), id)).includes(label));
+    f.event(id, "on_click");
+    assert.equal(calls.pop(), host);
+  };
+  setup("delivery-local-settings", null, "Choose folders…");
+  assert.ok(texts(f.tree).includes("Track your delivery trains"));
+  assert.ok(texts(f.tree).includes("This computer · POSIX"));
+  f.context.window = Object.assign(() => ({ platform: "windows", active: true }), f.context.window);
+  for (const wsl of [false, true]) {
+    f.context.settings = () => ({ wsl });
+    assert.ok(texts(f.render()).includes("This computer · " + (wsl ? "WSL" : "Native Windows")));
+  }
+  for (const configured of [false, true]) {
+    if (configured) {
+      local.prefs = f.context.saveDelivery(null, { roots: ["/root"], collapsed: true });
+      local.snapshot = fleetData();
+    }
+    for (const { name } of machines) setup("delivery-remote-" + name + "-settings", name, "Set up " + name);
+    assert.equal(find(f.tree, "delivery-local"), null);
+  }
+  assert.equal(f.context.loadDelivery(null).collapsed, false);
+  assert.equal(local.prefs.collapsed, false);
+  assert.ok(find(f.tree, "delivery-local-wiki-0"));
+  machines[0].layout = "offline";
+  assert.ok(texts(f.render()).includes("Offline"));
+  assert.ok(find(f.tree, "delivery-remote-KVM"));
+  assert.equal(find(f.tree, "delivery-local"), null);
+  machines[0].layout = "ready";
+  remote.prefs.roots = ["/remote"];
+  remote.snapshot = fleetData();
+  setup("delivery-local-settings", null, "Settings");
+  setup("delivery-remote-KVM-settings", "KVM", "Settings");
+  local.prefs.roots = [];
+  assert.ok(find(f.render(), "delivery-remote-KVM"));
+  for (const [state, id] of [[local, "delivery-local"], [remote, "delivery-remote-KVM"]]) {
+    state.error = vm.runInContext("missingCli", f.context);
+    setup(id + "-open-settings", state.host, "Open settings");
+    assert.ok(texts(f.tree).includes("delivery-wiki was not found on " + (state.host ?? "This computer")));
+    assert.ok(find(f.tree, id + "-wiki-0"));
+    state.error = "Timed out";
+    assert.ok(texts(f.render()).includes("Timed out"));
+    assert.ok(find(f.tree, id + "-wiki-0"));
+  }
+});
+
+test("received-time freshness wakes offline at minute boundaries without polling or hidden clocks", () => {
+  const f = fixture(), state = f.mod.delivery.hosts.get("KVM");
+  const start = f.now;
+  state.snapshot = { ...fleetData(), received_at_ms: start };
+  state.folded.add("/vault");
+  f.context.machines = () => [];
+  f.mod.selectView("delivery", f.cx);
+  for (const [minutes, label] of [[0, "Updated just now"], [1, "Updated 1m ago"],
+    [3, "Stale · updated 3m ago"], [4, "Stale · updated 4m ago"]]) {
+    const now = start + minutes * 60000;
+    assert.equal(holding(f.render(now), label).style.tooltip[0], new Date(42).toISOString());
+    assert.ok(texts(f.tree).includes("Offline"));
+    assert.equal(f.mod.deliveryClocks.length, 1);
+    const [clock] = f.mod.deliveryClocks;
+    assert.deepEqual(Object.keys(clock), ["next", "state", "wiki"]);
+    assert.equal(clock.state, state);
+    assert.equal(clock.wiki.vault, "__freshness__");
+    assert.equal(clock.next, now + 60000);
+    f.now = clock.next; f.notified = false;
+    f.watches.find(w => w.ms === 1000).fn(f.cx);
+    assert.equal(f.notified, true);
+  }
+  state.prefs.collapsed = true;
+  f.render(); assert.equal(f.mod.deliveryClocks.length, 0);
+  state.prefs.collapsed = false;
+  f.hidden = true;
+  f.render(); assert.equal(f.mod.deliveryClocks.length, 0);
+  f.hidden = false;
+  f.mod.selectView("overview", f.cx);
+  f.render(); assert.equal(f.mod.deliveryClocks.length, 0);
+});
+
+test("Tab replenishes keyboard stops beyond the initial pool on long boards", () => {
+  const f = fixture(), data = fleetData();
+  data.wikis = Array.from({ length: 70 }, (_, i) => ({ ...data.wikis[0], vault: "/" + i }));
+  f.mod.delivery.hosts.get(null).snapshot = data;
+  f.mod.selectView("delivery", f.cx);
+  f.context.enter(f.mod, f.cx, "cockpit-delivery");
+  f.render();
+  const last = "delivery-local-wiki-69";
+  assert.equal(find(f.tree, last).style.tab_index, undefined);
+  f.event("delivery-radar-root", "on_key_up", { key: "tab" });
+  f.render();
+  f.event("delivery-radar-root", "on_key_up", { key: "tab" });
+  assert.deepEqual(find(f.render(), last).style.tab_index, [0]);
+  assert.ok(f.mod.fs.handles.size > 64);
 });

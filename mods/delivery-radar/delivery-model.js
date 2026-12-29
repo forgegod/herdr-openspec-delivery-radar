@@ -142,3 +142,23 @@ export function supervisorTarget(tiers, project, fallback) {
     : "No live Supervisor or unique matching space on this host";
   return { action, tip };
 }
+
+export function deliveryWaveWarning(train) {
+  return train?.waves_remaining != null && train.max_waves > 0 && train.waves_remaining / train.max_waves < 0.2;
+}
+
+export function deliveryRank({ train, budget }) {
+  const state = train?.state;
+  if (state === "crashed") return 0;
+  if (state === "held") return 1;
+  if (budget?.paused || (state === "running" && train.paused)) return 2;
+  if (state === "running") {
+    const warning = budget?.signals?.some(s => s.level === "warning" || s.level === "paused");
+    return deliveryWaveWarning(train) || warning ? 3 : 4;
+  }
+  return { ready: 5, ended: 6, idle: 7 }[state] ?? 8;
+}
+
+export function deliveryOrder(a, b, sort = "attention") {
+  return (sort === "name" ? 0 : deliveryRank(a) - deliveryRank(b)) || a.project.localeCompare(b.project);
+}
