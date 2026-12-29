@@ -3400,7 +3400,9 @@ function fleetData(state = "idle", observed_at_ms = 42) {
   return {
     schema_version: 1, observed_at_ms,
     wikis: [{ vault, alias: "/roots/team-delivery-wiki", projects: [
-      { project: "wiki", lanes, inbox: { incoming: 1, pending: 2, held: 0, pending_notes: 0 }, train: { state }, budget: null },
+      { project: "wiki", lanes, inbox: { incoming: 1, pending: 2, held: 0, pending_notes: 0 }, train: {
+        state, reason: null, paused: false, wave: null, max_waves: null, waves_remaining: null, deadline_ms: null,
+      }, budget: null },
       { project: "foo", lanes, inbox: { incoming: null, pending: null, held: null, pending_notes: 4 }, train: null, budget: null },
     ] }],
     diagnostics: [
@@ -3535,7 +3537,8 @@ test("delivery isolates bad responses, labels missing CLI, retains stale evidenc
   const first = local.snapshot;
   assert.equal(first.received_at_ms, f.now);
   const bad = fleetData(); bad.wikis[0].projects[0].lanes.now = "0";
-  for (result of [{ code: 0, stdout: "{" }, fleetResult({ ...fleetData(), schema_version: 2 }), fleetResult(bad), Error("timeout")]) {
+  const malformed = trainFleet(); malformed.wikis[0].projects[0].budget.signals[1].cap = 0;
+  for (result of [{ code: 0, stdout: "{" }, fleetResult({ ...fleetData(), schema_version: 2 }), fleetResult(bad), fleetResult(malformed), Error("timeout")]) {
     f.now += 15000; f.tick(); await finishFleet(f);
     assert.equal(local.snapshot, first); assert.ok(local.error);
   }
@@ -3645,6 +3648,7 @@ test("bounded Delivery Wikis stay outside list placement, reveal indices and sea
   f.render();
   const panel = find(f.tree, "delivery-wikis");
   assert.deepEqual(panel.style.max_h, [180]); assert.ok(panel.style.overflow_y_scroll);
+  assert.deepEqual([panel.style.pt, panel.style.pb], [undefined, undefined]);
   assert.equal(find(find(f.tree, "inbox-list"), "delivery-wikis"), null);
   assert.ok(find(panel, "delivery-local-wiki-19-project-1"));
   const measure = () => {
@@ -3758,4 +3762,185 @@ test("delivery infers hosts for local cards, space and Supervisor focus, and rem
   assert.equal(links.get(terminal.address).wiki, f.mod.delivery.hosts.get("KVM").snapshot.wikis[0]);
   assert.equal(f.context.resolveAgentContext(terminal, { machine: "KVM" }, links).label, "foo");
   assert.equal(f.context.resolveAgentContext(terminal, spaces[0], links), null);
+});
+
+function trainFleet(state = "running") {
+  const data = fleetData(state), p = data.wikis[0].projects[0];
+  p.train = { state, reason: "runner.lock", paused: true, wave: 0, max_waves: 10, waves_remaining: 0, deadline_ms: 0 };
+  p.budget = { paused: true, daily_usd: { used: 0, cap: null }, weekly_usd: { used: 8.25, cap: 10 }, signals: [
+    { window: "weekly", metric: "usd", level: "warning", used: 8.25, cap: 10, percentage: 82.5 },
+    { window: "daily", metric: "runs", level: "paused", used: 5, cap: 4, percentage: 125 },
+  ] };
+  return data;
+}
+
+test("fleet validates nullable train and rolling budget evidence without coercion", () => {
+  const { parseFleet } = fixture().context;
+  for (const state of ["running", "held", "ready", "crashed", "ended", "idle", "unverified"]) {
+    const data = trainFleet(state);
+    assert.deepEqual(kit.plain(parseFleet(JSON.stringify(data)).wikis), data.wikis);
+  }
+  const nullable = fleetData();
+  nullable.wikis[0].projects[0].train.paused = null;
+  assert.deepEqual(kit.plain(parseFleet(JSON.stringify(nullable)).wikis), nullable.wikis);
+  for (const [path, invalid] of Object.entries({
+    train: [{}], budget: [{}], "train.state": ["unknown", null], "train.reason": [" ", 1],
+    "train.paused": [0], "train.wave": [-1, "0"], "train.max_waves": [0, 1.5],
+    "train.waves_remaining": [-1], "train.deadline_ms": [0.5, 1e17, "0"],
+    "budget.paused": [null, 1], "budget.signals": [null, {}, [null]],
+    "budget.daily_usd.used": [null, -1], "budget.weekly_usd.cap": [0, "4"],
+    "budget.signals.0.window": ["month"], "budget.signals.0.metric": ["time"],
+    "budget.signals.0.level": ["ok"], "budget.signals.0.used": [null, -1],
+    "budget.signals.0.cap": [null, 0], "budget.signals.0.percentage": ["80", -1],
+  })) for (const value of [undefined, ...invalid]) {
+    const data = trainFleet(), keys = path.split("."), field = keys.pop();
+    keys.reduce((obj, key) => obj[key], data.wikis[0].projects[0])[field] = value;
+    assert.throws(() => parseFleet(JSON.stringify(data)), /Invalid fleet-status/, path);
+  }
+});
+
+test("delivery rows distinguish train state, pause, zero, unavailable values and budget signals", () => {
+  const f = fixture(), host = f.mod.delivery.hosts.get(null);
+  for (const state of ["running", "held", "ready", "crashed", "ended", "idle", "unverified"]) {
+    host.snapshot = trainFleet(state);
+    f.render();
+    assert.ok(texts(f.tree).includes("Train " + state));
+  }
+  const data = host.snapshot = trainFleet(), p = data.wikis[0].projects[0];
+  const row = () => find(f.render(), "delivery-local-wiki-0-project-0");
+  const tip = text => holding(row(), text).style.tooltip[0];
+  assert.equal(tip("Train running"), "runner.lock");
+  for (const label of ["Paused yes", "W0 · 0/10w · 0m00s", "Budget paused", "daily USD $0.00 / —",
+    "weekly USD $8.25 / $10.00", "weekly usd warning $8.25 / $10.00 82.5%", "daily runs paused 5 / 4 125%"])
+    assert.equal(tip(label).startsWith(label), true, label);
+  p.budget.signals.pop();
+  assert.ok(!texts(row()).some(s => s.includes("runs")));
+  p.train = { ...fleetData("unverified").wikis[0].projects[0].train, paused: null };
+  p.budget = null;
+  data.diagnostics = ["bus", "bindings", "records_root", "budget", "runner.lock", "train", "grant", "paused"]
+    .map(field => ({ vault: "/vault", project: ["bus", "bindings"].includes(field) ? null : "wiki", field, reason: field }));
+  assert.ok(texts(row()).includes("W— · —/—w · —"));
+  assert.equal(tip("Train unverified"), "grant");
+  assert.equal(tip("Paused —"), "paused");
+  assert.equal(tip("Budget —"), "budget");
+  data.diagnostics.pop();
+  assert.equal(tip("Paused —"), "grant");
+  p.train.reason = "grant";
+  assert.equal(tip("Train unverified"), "grant");
+  p.train = null;
+  for (const expected of ["grant", "train", "runner.lock"]) {
+    assert.equal(tip("Train —"), expected);
+    data.diagnostics.pop();
+  }
+  data.diagnostics.pop();
+  for (const expected of ["records_root", "bindings", "Unavailable"]) {
+    for (const label of ["Train —", "Paused —", "Budget —"]) assert.equal(tip(label), expected);
+    data.diagnostics.pop();
+  }
+});
+
+test("delivery countdown rounds up, carries minutes and warns only below one fifth of known waves", () => {
+  const { deliveryCountdown, deliveryWaveWarning } = fixture().context;
+  for (const [ms, text] of [[null, "—"], [-1, "0m00s"], [0, "0m00s"], [1, "0m01s"], [60001, "1m01s"],
+    [3599000, "59m59s"], [3600000, "1h00m"], [3600001, "1h01m"], [7199999, "2h00m"]]) {
+    const clock = deliveryCountdown(ms, 0);
+    assert.equal(clock.text, text);
+    if (ms > 0) {
+      assert.equal(deliveryCountdown(ms, clock.next - 1).text, text);
+      assert.notEqual(deliveryCountdown(ms, clock.next).text, text);
+    } else assert.equal(clock.next, Infinity);
+  }
+  for (const [left, max, expected] of [[0, 0, false], [0, null, false], [null, 10, false], [2, 10, false],
+    [1, 10, true], [0, 10, true]]) {
+    assert.equal(deliveryWaveWarning({ waves_remaining: left, max_waves: max }), expected);
+  }
+});
+
+test("delivery ticks only for changed expanded clocks, resume after search and stop on expiry without polling", () => {
+  let checking = false, visible = true, hidden = false, calls = 0;
+  const f = fixture({ machines: () => [], checking: () => checking, exec: () => { calls++; } });
+  f.context.window = Object.assign(() => ({ active: false, visible }), f.context.window);
+  f.context.layout = () => ({ id: "sidebar", hidden: f.hidden, children: [{ id: "sidebar-lists", active: f.mode, hidden }] });
+  const host = f.mod.delivery.hosts.get(null);
+  host.snapshot = trainFleet();
+  const train = host.snapshot.wikis[0].projects[0].train;
+  const tick = (ms, expected) => {
+    f.now += ms;
+    f.notified = false;
+    f.watches.find(w => w.ms === 1000).fn(f.cx);
+    assert.equal(f.notified, expected);
+  };
+  train.deadline_ms = f.now + 3605000;
+  f.render(); tick(4000, false); tick(1000, true);
+  f.render(); tick(1000, true);
+  train.deadline_ms = f.now + 30000;
+  for (const guard of [v => checking = v, v => visible = !v, v => f.hidden = v, v => hidden = v,
+    v => f.mode = v ? "lists" : "inbox", v => f.mod.deliveryHidden = v, v => host.prefs.collapsed = v,
+    v => v ? host.folded.add("/vault") : host.folded.delete("/vault"), v => f.mod.inline.query = v ? "foo" : ""]) {
+    f.render(); guard(true); tick(1000, false); guard(false); tick(0, true);
+  }
+  f.mod.inline.query = "foo"; f.render(); tick(1000, false);
+  f.mod.inline.query = "";
+  assert.ok(texts(f.render()).includes("W0 · 0/10w · 0m20s"));
+  tick(20000, true);
+  assert.ok(texts(f.render()).includes("W0 · 0/10w · 0m00s"));
+  tick(1000, false);
+  assert.equal(calls, 0);
+});
+
+test("Supervisor names are anchored, role-aware and scoped to live terminals on the project host", () => {
+  const { deliveryMatch } = fixture().context, { wikis } = fleetData();
+  const match = (name, fields = {}) => deliveryMatch({ name, machine: "KVM", state: "live",
+    cwd: "/vault/projects/foo", ...fields }, {}, "KVM", wikis);
+  for (const name of ["supervisor-1", "SUP-2"]) assert.equal(match(name).role, "supervisor");
+  for (const name of ["support-1", "other-supervisor-1", "sup-driver-1", "supervisor-driver-1"])
+    assert.equal(match(name), null);
+  assert.equal(match("sup-1", { labels: { role: "driver" } }).role, "driver");
+  for (const fields of [{ state: "ended" }, { machine: null }, { cwd: "/vault" }, { cwd: "/vault/projects/Foo" }])
+    assert.equal(match("sup-1", fields), null);
+  for (const vault of ["D:/Work", "//Server/Share"]) {
+    wikis[0].vault = vault;
+    assert.equal(match("sup-1", { cwd: vault.toLowerCase().replaceAll("/", "\\") + "\\Projects\\FOO" }).project, "foo");
+  }
+});
+
+test("Focus Supervisor isolates events, resolves each tier and preserves the row's space fallback", () => {
+  const spaces = [{ id: "s1", name: "Local", folder: "/vault/projects/foo", tabs: [] }, { id: "remote", name: "foo", machine: "KVM", tabs: [] }];
+  const f = fixture({ spaces: () => spaces });
+  for (const host of [null, "KVM"]) f.mod.delivery.hosts.get(host).snapshot = fleetData();
+  const row = "delivery-local-wiki-0-project-1";
+  const click = (expected, tip, id = row) => {
+    const button = find(f.render(), id + "-supervisor");
+    assert.equal(button.style.accessibility_label[0], "Focus Supervisor");
+    assert.match(button.style.tooltip[0], tip);
+    let stopped = 0;
+    const cx = { stop_propagation() { stopped++; } };
+    kit.fire(button, "on_mouse_down:left", {}, cx);
+    kit.fire(button, "on_click", {}, cx);
+    assert.equal(stopped, 2);
+    assert.deepEqual(kit.plain(f.calls.splice(0)), expected ? [expected] : []);
+  };
+  const space = ["space.select", { id: "s1" }];
+  click(space, /matching space/);
+  spaces.push({ id: "second", name: "foo", tabs: [] });
+  click(null, /unique matching space/);
+  spaces.pop();
+  const add = (address, cwd, machine = null, state = "live") => {
+    f.add(address);
+    Object.assign(f.terms.at(-1), { machine, cwd, state, labels: { role: "supervisor" } });
+  };
+  add("old", "/vault/projects/foo", null, "ended");
+  add("KVM/S", "/vault/projects/foo", "KVM");
+  click(space, /matching space/);
+  click(["agent.focus", { terminal: "KVM/S" }], /live Supervisor/, "delivery-remote-KVM-wiki-0-project-1");
+  add("shared", "/vault");
+  click(["agent.focus", { terminal: "shared" }], /live Supervisor/);
+  add("other", "/vault");
+  click(null, /Multiple live Supervisors/);
+  f.event(row, "on_click");
+  assert.deepEqual(kit.plain(f.calls.splice(0)), [space]);
+  add("project", "/vault/projects/foo");
+  click(["agent.focus", { terminal: "project" }], /live Supervisor/);
+  add("duplicate", "/vault/projects/foo");
+  click(null, /Multiple live Supervisors/);
 });

@@ -1,7 +1,7 @@
 // Needs You, Pinned and Done lead the Inbox. The four quieter shelves follow.
 // Settled and snoozed live on the agent's own terminal (`settled=<ms>:<turn>`, `snoozed=<wake ms>`): every mod sees them and they end with it.
 
-import { deliveryClient } from "./delivery-client.js";
+import { deliveryClient, deliveryVisible } from "./delivery-client.js";
 import { deliveryLinks, deliveryPanel } from "./delivery-view.js";
 import { View } from "gpui-kit";
 import { v_flex, InputState, ScrollHandle } from "gpui-base";
@@ -116,7 +116,14 @@ export default class Inbox extends View {
         if (inboxMode) this.compute(cx, true, parts, win);
         else this.agentOrder = null;
       }
-      if (this.clockAt <= Date.now() && inboxVisible(parts, win?.active)) { this.clockAt = Infinity; cx.notify(); }
+      const now = Date.now();
+      if (!this.deliveryHidden && !this.inline?.query && deliveryVisible(parts, win)
+        && this.deliveryClocks?.some(({ next, state, wiki }) =>
+          next <= now && !state.prefs.collapsed && !state.folded.has(wiki.vault))) {
+        this.deliveryClocks = [];
+        cx.notify();
+      }
+      if (this.clockAt <= now && inboxVisible(parts, win?.active)) { this.clockAt = Infinity; cx.notify(); }
     });
     // The cards' times (5m, 2h) move on by the minute, as T3's do.
     cx.timer.every(60000, (cx) => {
@@ -414,6 +421,7 @@ export default class Inbox extends View {
     let drawn = new Set();
     const { query } = this.inline;
     if (query) {
+      this.deliveryClocks = [];
       // No cards request checkout data while the compact results are drawn.
       this.worktrees.frame().flush(cx);
       this.publishRows(inboxMode, cards, [...napRows, ...model.rows], inView, ordered);
