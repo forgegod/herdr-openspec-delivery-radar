@@ -8,7 +8,7 @@ Use the tabs below Search or run `delivery-radar.overview` or `delivery-radar.de
 
 **Overview** shows agents and trains in one scrolling list. The status strip counts agents needing attention, working agents, running trains and intake. It hides when the sidebar is shorter than 240 logical pixels.
 
-**Needs You** comes first. Blocked agents, terminal failures and agents with blocked descendants appear here, longest wait first, with ties sorted by address. Each agent appears once. A blocked pin keeps its pin badge here, even with an active snooze or a stale settlement label.
+**Needs you** comes first. Blocked agents, terminal failures and agents with blocked descendants appear here, longest wait first, with ties sorted by address. Each agent appears once. A blocked pin keeps its pin badge here, even with an active snooze or a stale settlement label.
 
 **Trains** shows running, held and crashed trains and projects with paused budgets. **Pinned** follows in shared pin order, then **Done** with recent replies, unseen completions and returns first. The leading sections stay expanded. **Working**, **Idle**, **Snoozed** and **Settled** show counts and start folded. Each remembers its toggle. Working and Idle use muted single lines. The focused row stays visible even in a folded shelf. Search and `agent.next` include folded agents within the selected spaces.
 
@@ -20,19 +20,27 @@ The shared list `t3.pins` controls pin membership and order. Live terminals pers
 
 ![Delivery Radar](preview.png)
 
-Delivery Radar is derived from [JinJieBeWater/herdr-t3-inbox](https://github.com/JinJieBeWater/herdr-t3-inbox) under [Apache-2.0](LICENSE).
+Delivery Radar is derived from [JinJieBeWater/herdr-t3-inbox](https://github.com/JinJieBeWater/herdr-t3-inbox) under [Apache-2.0](LICENSE). See [NOTICE](NOTICE).
+
+## Folded sidebar and command palette
+
+Below 160 logical pixels, the sidebar shows icons and counts. Choose **Needs you** or **Working** to reveal the first matching agent. With search folders configured, **Trains** and **Intake** open **Delivery**. Zero and unknown (—) counts are disabled. A positive count with + is a lower bound. **Undo** appears while available. An enabled cell restores the previous wide size or 300px on first use. Keyboard focus starts on the first cell and moves to Search on expansion. `agent.next` and Settle still work while folded.
+
+Search the palette for **Delivery Radar: Overview**, **Delivery Radar: Delivery**, **Delivery Radar: Settings** or **Delivery Radar: Refresh**. The first two save your view and leave a folded sidebar folded until you expand it. None has a default shortcut. To bind one, add an unused combination such as `"ctrl-alt-o": "delivery-radar.overview"` to `global` in `keys.json`. The other commands are `delivery-radar.delivery`, `delivery-radar.settings` and `delivery-radar.refresh`.
 
 ## Delivery setup
 
-Install `delivery-wiki` on each host you want to monitor. Use the gear or **Set up delivery** for this computer. For a remote machine, open **Delivery** and choose **Settings** beside its name. The board and settings form each use the full scrolling area. Add one or more search roots and select **Save & Refresh**. The default filter is `*-delivery-wiki` and the default depth is 3 (0–64). Depth 0 checks the root itself. Remove all roots to stop polling that host.
+Install `delivery-wiki` on each host you want to monitor. Use the gear or **Set up delivery** for this computer. For a remote machine, open **Delivery** and choose **Settings** beside its name. The board and settings form each use the full scrolling area. Add folders under **Search path** and select **Save and refresh**. **Search filter** defaults to `*-delivery-wiki` and **Search depth** defaults to 3 (0–64). Depth 0 checks the root itself. Remove all roots to stop polling that host.
 
-Use paths as the host sees them. **Browse** uses the local picker when available. Enter remote paths directly. On Windows with WSL, enter a plain distro path. The Windows folder picker is hidden because it returns Windows paths. If the bare command fails or **CLI not found** appears, set **CLI path** (`cliPath`) to the executable on that host. For a Windows npm shim, specify `delivery-wiki.cmd` or its full path. Custom installations can use a full executable path, without shell arguments.
+Use paths as the host sees them. **Browse** uses the local picker when available. Enter remote paths directly. On Windows with WSL, enter a Linux path inside the distribution. The Windows folder picker is hidden because it returns Windows paths. If the bare command fails or **CLI not found** appears, set **CLI tool** (`cliPath`) to the executable on that host. For a Windows npm shim, specify `delivery-wiki.cmd` or its full path. Custom installations can use a full executable path, without shell arguments.
 
 Expand a wiki to see each project's **Now**, **Next**, **Later** and **Parked** lanes. **Intake** adds incoming, pending, held and pending notes. The wiki total covers all its projects. A plain number is exact, including zero. **4+** means at least four known items. **—** means a count is unavailable or the known subtotal is zero with missing data. Hover over the wiki, project or counts for details. **Other bus target** means another project receives the bus items. This project's notes still count.
 
-**Train** shows running, held, ready, crashed, ended, idle or unverified. Hover for the reason. **Paused** is independent, so a running train can also be paused. **W3 · 1/10w · 4m05s** means wave 3, one of ten waves remaining and about four minutes left. The pill warns only when fewer than 20% of known waves remain. The countdown uses the host deadline and your local clock, so clock skew or stale data can affect it. It is informational and stops at **0m00s**. A time-percentage warning needs a reliable total duration from the CLI.
+**Wave** is the current wave number. **Waves left** shows the remaining allocation, for example 7 of 10. The gauge warns below 20% when the total is known. **Time left** estimates the interval to the host deadline using the local clock. Clock skew affects it, and reaching zero does not stop a train.
 
-**Budget** shows pause status and rolling daily and weekly USD usage / cap. The dash after the slash in **$0.00 / —** means no USD cap is configured. **Budget —** means budget telemetry is unavailable. Warning and pause signals show the window, metric, level, usage / cap and percentage. Run totals and caps appear only in run signals. A run cap may still apply when no signal appears.
+**Day** and **Week** show rolling USD usage and limits. **no cap** means there is no dollar limit for that window. Run limits may still apply. **No budget data** means telemetry is unavailable. **Budget paused** is independent of train status.
+
+Discovery and updates use the read-only command `delivery-wiki fleet-status --json`. In **Trains in Overview**, choose **Active only**, **All projects** or **Hide**. For **Refresh**, choose **Standard**, **Relaxed** or **Manual**.
 
 **Focus Supervisor** looks on the same host for a live project Supervisor first, then a Supervisor labelled at the shared wiki root. Project terminals can use the supervisor role or a name starting with `supervisor-` or `sup-`. An explicit driver role takes precedence. If the first matching group has several Supervisors, the button stays disabled. With no Supervisor, it selects a unique matching space or stays disabled. Hover for the reason.
 
@@ -46,7 +54,7 @@ Clicking a project row focuses its unique live Supervisor or, failing that, a un
 2. Merge the `global` entries from this repository's `keys.json` into your configuration's `keys.json`. Use `ctrl-shift-s` on Windows/Linux or `cmd-shift-s` on macOS to run `delivery-radar.settle` and settle or restore the agent in view.
 3. From the configuration directory run `herdr-app check mods/delivery-radar` (`herdr-app.exe` on Windows), then restart Herdr.
 
-To update, back up local edits and replace `mods/delivery-radar/`. When migrating from `t3-inbox`, back up and move aside the old standalone copy and replace its `t3-inbox.settle` binding. To keep stock Inbox alongside Delivery Radar, assign distinct shortcuts. Terminal labels survive migration. Reconfigure local preferences such as filters. To roll back, remove the new copy and restore the old directory and bindings.
+To update, back up local edits and replace `mods/delivery-radar/`. When migrating from `t3-inbox`, back up `keys.json` and move the old standalone copy aside and replace its `t3-inbox.settle` binding. To keep stock Inbox alongside Delivery Radar, assign distinct shortcuts. Terminal labels survive migration. Reconfigure local preferences such as filters. To roll back, remove the new copy and restore the old directory and bindings, then restart Herdr.
 
 ## On its own
 
@@ -55,7 +63,7 @@ To update, back up local edits and replace `mods/delivery-radar/`. When migratin
 - Settled and snoozed state are terminal labels on the agent itself (`hc label <address> settled=<ms>:<turn>`, `snoozed=<wake ms>`): they end with the terminal, and every mod and window can read them. Shelf folding, the filter and the last seen states are in the mod's `localStorage`; the rows as drawn are shared as `delivery-radar.rows` for a layout's keys to walk them.
 - What Herdr T3's tab bar adds, its own key's returns (`t3-tabs.unsettled`) and the settled agent's hidden done dot, isn't there alone.
 - Native Windows and local POSIX (Linux, macOS or Herdr inside WSL2) read in-home icons with `fs/promises` and pages with `readTextFile`. Optional `git rev-parse --show-toplevel` locates the repository, falling back to the current folder.
-- Windows + WSL mode (distro paths such as `/home/…`), SSH and named WSL2 machines use `sh` and `base64` on the target. Local POSIX also tries this when denied access outside home. Native Windows falls back to initials or a folder on denial, as do targets missing the tools. Icons are cached under `cache/t3-icons/` in the app directory.
+- Windows + WSL mode, SSH and named WSL2 machines use `sh` and `base64` on the target. Local POSIX also tries this when denied access outside home. Native Windows falls back to initials or a folder on denial, as do targets missing the tools. Icons are cached under `cache/t3-icons/` in the app directory.
 - Inbox uses `git rev-parse` and `git worktree list --porcelain -z` on the pane's machine to identify linked checkouts.
 
 ## Watch out
@@ -67,7 +75,10 @@ To update, back up local edits and replace `mods/delivery-radar/`. When migratin
 - A card moves away without a pointer-leave event: clear the hover state on Settle / Un-settle.
 - A hover style reaches text but not an `svg`; keep hover as state so icon and label brighten together.
 - Herdr eases only later changes to an element: a row that moves gets a new id, is drawn once where it was, then let go.
-- Returning to Overview reveals the focused row. Scroll targets count every direct list child, including Trains.
+- In column mode `sidebar-lists` can omit `active`. Treat that as Inbox. Hide the sidebar or switch to Lists to cancel automatic reveal.
+- Dialog `localStorage` is isolated. Pass changes back with `delivery-radar.save-settings` so the sidebar persists them.
+- Include the measured Trains height divided by zoom when placing rows and calculating drag targets.
+- Use `scroll_to_item` for programmatic reveal. Its index counts every direct list child, including Trains and shelf headers.
 - `.tooltip()` takes only a string in the shell's own style, hence a `HoverCard`; it doesn't flip, so what sits at the window's bottom must open upward itself. The details card is solid: T3's glass blurs what's behind it, and a mod can't.
 - No auto-settle. Settling never touches the process.
 

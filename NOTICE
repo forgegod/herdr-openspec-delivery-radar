@@ -1,0 +1,12 @@
+Delivery Radar for Herdr App
+
+Derived from JinJieBeWater/herdr-t3-inbox
+https://github.com/JinJieBeWater/herdr-t3-inbox
+Distributed under the Apache License, Version 2.0 (see LICENSE).
+
+This fork adapts the Inbox sidebar, agent ordering, focus, Settle and
+Snooze controls. It adds the Delivery Radar cockpit, delivery-wiki
+client, train and budget views, delivery board and settings dialog.
+
+The Settle workflow was inspired by T3 Code
+https://github.com/pingdotgg/t3code

@@ -10,7 +10,7 @@ Delivery Radar 是 Herdr App 的侧栏，设计参考了 [T3 Code](https://githu
 
 **Overview** 将 agent 和交付列车放在同一个滚动列表中。状态栏显示需要处理的 agent 数、工作中的 agent 数、运行中的列车数和 Intake 总数。侧栏高度低于 240 个逻辑像素时，状态栏会隐藏。
 
-**Needs You（需要你处理）** 排在最前。等待处理、终端报错或下级 agent 受阻的 agent 都在这里，等待最久的排在最前，等待时间相同时按地址排序。每个 agent 只出现一次。即使正在稍后提醒或仍有旧的 Settle 标签，受阻的置顶 agent 也会显示在这里，并保留置顶标记。
+**Needs you（需要你处理）** 排在最前。等待处理、终端报错或下级 agent 受阻的 agent 都在这里，等待最久的排在最前，等待时间相同时按地址排序。每个 agent 只出现一次。即使正在稍后提醒或仍有旧的 Settle 标签，受阻的置顶 agent 也会显示在这里，并保留置顶标记。
 
 **Trains（列车）** 显示运行中、被搁置或崩溃的列车，以及预算已暂停的项目。接下来是按共享顺序排列的 **Pinned（置顶）**，然后是 **Done（已完成）**，最近的回复、未读的完成消息和刚返回的 agent 排在前面。以上区域始终展开。**Working（工作中）**、**Idle（空闲）**、**Snoozed（稍后提醒）** 和 **Settled（已收纳）** 显示数量，默认折叠，各自记住开合状态。Working 和 Idle 使用淡色单行。即使折叠，当前聚焦的行仍然可见。搜索和 `agent.next` 都包括所选空间中折叠的 agent。
 
@@ -22,19 +22,27 @@ Delivery Radar 是 Herdr App 的侧栏，设计参考了 [T3 Code](https://githu
 
 ![Delivery Radar](preview.png)
 
-Delivery Radar 基于 [JinJieBeWater/herdr-t3-inbox](https://github.com/JinJieBeWater/herdr-t3-inbox)，沿用 [Apache-2.0](LICENSE) 许可证。
+Delivery Radar 基于 [JinJieBeWater/herdr-t3-inbox](https://github.com/JinJieBeWater/herdr-t3-inbox)，沿用 [Apache-2.0](LICENSE) 许可证。改动见 [NOTICE](NOTICE)。
+
+## 折叠侧栏与命令面板
+
+宽度低于 160 个逻辑像素时，侧栏显示图标和数量。点击 **Needs you** 或 **Working** 可定位到该组的第一个 agent。配置搜索目录后，点击 **Trains** 或 **Intake** 可进入 **Delivery**。零值和未知值（—）不可点击，带 + 的正数表示已知下限。可撤销时会出现 **Undo**。点击有效按钮会恢复上次展开的宽度，首次默认为 300 像素。键盘从第一个按钮开始，展开后焦点转到 Search。折叠时仍可使用 `agent.next` 和 Settle。
+
+在命令面板搜索 **Delivery Radar: Overview**、**Delivery Radar: Delivery**、**Delivery Radar: Settings** 或 **Delivery Radar: Refresh**。前两项会记住所选视图，侧栏保持折叠，手动展开后即可查看。这四项没有默认快捷键。可在 `keys.json` 的 `global` 中自行添加未占用的组合，例如 `"ctrl-alt-o": "delivery-radar.overview"`。其余命令为 `delivery-radar.delivery`、`delivery-radar.settings` 和 `delivery-radar.refresh`。
 
 ## 配置交付知识库
 
-在每台需要监控的主机上安装 `delivery-wiki`。点击齿轮或 **Set up delivery** 配置本机。配置远程主机时，打开 **Delivery**，点击对应主机名旁的 **Settings**。看板和设置表单各自占满可滚动区域。添加一个或多个搜索根目录，然后选择 **Save & Refresh**。默认过滤条件为 `*-delivery-wiki`，默认深度为 3（范围 0–64）。深度为 0 时只检查根目录本身。移除全部根目录即可停止轮询该主机。
+在每台需要监控的主机上安装 `delivery-wiki`。点击齿轮或 **Set up delivery** 配置本机。配置远程主机时，打开 **Delivery**，点击对应主机名旁的 **Settings**。看板和设置表单各自占满可滚动区域。在 **Search path** 添加一个或多个搜索目录，然后选择 **Save and refresh**。**Search filter** 默认为 `*-delivery-wiki`，**Search depth** 默认为 3（范围 0–64）。深度为 0 时只检查根目录本身。移除全部根目录即可停止轮询该主机。
 
-请使用目标主机上的路径。本机支持文件夹选择器时可用 **Browse**，远程路径请直接输入。在 Windows + WSL 模式下，请直接输入发行版内的路径。由于 Windows 文件夹选择器会返回 Windows 路径，此时会隐藏选择器。如果直接运行命令失败或出现 **CLI not found**，请在 **CLI path**（`cliPath`）中指定该主机上的可执行文件。Windows 上通过 npm 安装时，可填写 `delivery-wiki.cmd` 或其完整路径。自定义安装可填写完整路径，无需添加 shell 参数。
+请使用目标主机上的路径。本机支持文件夹选择器时可用 **Browse**，远程路径请直接输入。在 Windows + WSL 模式下，请直接输入发行版内的路径。由于 Windows 文件夹选择器会返回 Windows 路径，此时会隐藏选择器。如果直接运行命令失败或出现 **CLI not found**，请在 **CLI tool**（`cliPath`）中指定该主机上的可执行文件。Windows 上通过 npm 安装时，可填写 `delivery-wiki.cmd` 或其完整路径。自定义安装可填写完整路径，无需添加 shell 参数。
 
 展开知识库即可查看各项目的 **Now、Next、Later、Parked** 数量。**Intake** 汇总新到、待处理、暂挂和待处理笔记，知识库总数涵盖所有项目。普通数字（包括 0）表示准确数量。**4+** 表示已知至少有 4 项。**—** 表示数量未知，或数据不完整且已知小计为零。将鼠标悬停在知识库、项目或数量上可查看详情。**Other bus target** 表示总线消息由另一项目接收，本项目的待处理笔记仍计入总数。
 
-**Train** 显示 running、held、ready、crashed、ended、idle 或 unverified，悬停可查看原因。**Paused** 独立显示，因此运行中的列车也可标记为暂停。**W3 · 1/10w · 4m05s** 表示当前为第 3 波，总共 10 波，剩余 1 波，距截止时间约 4 分钟。仅当已知剩余波次占比低于 20% 时，该标签才会警示。倒计时根据主机截止时间和本地时钟估算，时钟偏差或过期数据会影响结果。倒计时仅供参考，到 **0m00s** 停止。按剩余时间比例警示需要 CLI 提供可靠的总时长。
+**Wave** 表示当前波次。**Waves left** 显示剩余波次与总波次，例如 7 of 10 表示还剩 7 波。已知剩余比例低于 20% 时会出现警示。**Time left** 根据主机截止时间和本地时钟估算，时钟偏差会影响结果。倒计时归零不会停止列车。
 
-**Budget** 显示预算暂停状态，以及滚动日、周美元用量 / 上限。**$0.00 / —** 中斜杠后的 **—** 表示未设置美元上限。**Budget —** 表示预算数据不可用。预警和暂停信号显示时间窗口、指标、级别、用量 / 上限和百分比。运行次数及上限仅在运行次数信号中显示，没有信号时仍可能设有上限。
+**Day** 和 **Week** 显示滚动日、周的美元用量和上限。**no cap** 表示未设置金额上限，运行次数仍可能受限。**No budget data** 表示没有预算数据。**Budget paused** 与列车状态分别显示。
+
+侧栏通过只读命令 `delivery-wiki fleet-status --json` 发现知识库并刷新状态，不修改知识库。可在 **Trains in Overview** 选择 **Active only**、**All projects** 或 **Hide**。**Refresh** 提供 **Standard**、**Relaxed** 和 **Manual** 三种模式。
 
 **Focus Supervisor** 先在同一主机上查找项目中活动的 Supervisor，再查找共享知识库根目录下标有 Supervisor 角色的活动终端。项目终端可使用 supervisor 角色或以 `supervisor-` 或 `sup-` 开头的名称。显式指定的 driver 角色优先。首个匹配组中若有多个 Supervisor，按钮将禁用。没有匹配的 Supervisor 时，按钮会选择唯一匹配的工作空间；无法唯一确定时按钮将禁用。悬停可查看原因。
 
@@ -48,7 +56,7 @@ Delivery Radar 基于 [JinJieBeWater/herdr-t3-inbox](https://github.com/JinJieBe
 2. 将仓库 `keys.json` 的 `global` 条目合并到配置目录的 `keys.json`。`delivery-radar.settle` 在 Windows 和 Linux 上用 `ctrl-shift-s`，在 macOS 上用 `cmd-shift-s`，可收起或取回当前 agent。
 3. 在配置目录运行 `herdr-app check mods/delivery-radar`（Windows 可用 `herdr-app.exe`），然后重启 Herdr。
 
-更新时先备份本地修改，再覆盖 `mods/delivery-radar/`。从 `t3-inbox` 迁移时，备份并移走旧的独立版，替换 `t3-inbox.settle` 绑定。若保留原版并行使用，请分配不同的快捷键。终端标签会保留，筛选等本地偏好需重新设置。回滚时移走新版并恢复原目录和按键。
+更新时先备份本地修改，再覆盖 `mods/delivery-radar/`。从 `t3-inbox` 迁移时，备份 `keys.json` 并移走旧的独立版，替换 `t3-inbox.settle` 绑定。若保留原版并行使用，请分配不同的快捷键。终端标签会保留，筛选等本地偏好需重新设置。回滚时移走新版并恢复原目录和按键，然后重启 Herdr。
 
 ## 单独使用
 
@@ -57,7 +65,7 @@ Delivery Radar 基于 [JinJieBeWater/herdr-t3-inbox](https://github.com/JinJieBe
 - Settle 和 Snooze 的状态是 agent 自己终端上的标签（`hc label <address> settled=<ms>:<turn>`、`snoozed=<到期 ms>`）：随终端结束，所有 mod 和窗口都读得到。收纳区折叠、筛选和上次看到的状态在 mod 的 `localStorage`；画出来的行以 `delivery-radar.rows` 共享，供布局的按键遍历。
 - Herdr T3 标签栏额外做的（它自己按键的取消 Settle `t3-tabs.unsettled`、已 Settle agent 隐藏的完成点），单独使用时没有。
 - Windows 原生版以及 Linux、macOS、直接运行 Herdr 的 WSL2 在主目录内用 `fs/promises` 读取图标，用 `readTextFile` 读取页面。可选的 `git rev-parse --show-toplevel` 用于定位仓库，失败时使用当前目录。
-- Windows 的 WSL 模式（如发行版中的 `/home/…`）、SSH 及命名的 WSL2 机器在目标环境运行 `sh` 和 `base64`。本地 POSIX 读取主目录外的文件被拒时也尝试此方式。Windows 原生版被拒或工具不可用时显示首字母或文件夹。图标缓存在应用目录的 `cache/t3-icons/`。
+- Windows 的 WSL 模式、SSH 及命名的 WSL2 机器在目标环境运行 `sh` 和 `base64`。本地 POSIX 读取主目录外的文件被拒时也尝试此方式。Windows 原生版被拒或工具不可用时显示首字母或文件夹。图标缓存在应用目录的 `cache/t3-icons/`。
 - Inbox 在窗格所在的机器上用 `git rev-parse` 和 `git worktree list --porcelain -z` 识别链接工作树。
 
 ## 注意
@@ -69,7 +77,10 @@ Delivery Radar 基于 [JinJieBeWater/herdr-t3-inbox](https://github.com/JinJieBe
 - 卡片移走时不会触发指针离开事件：Settle / Un-settle 时清掉悬停状态。
 - 悬停样式能作用到文字，作用不到 `svg`；把悬停做成状态，图标和文字才能一起变亮。
 - Herdr 只对元素后续的变化做缓动：移动的行要换新 id，先在原位画一次，再放开。
-- 返回 Overview 时，列表会自动滚动到当前聚焦的行。滚动索引包含所有直接子项，包括 Trains。
+- `sidebar-lists` 使用 column 布局时可能没有 `active`，此时按 Inbox 处理。隐藏侧栏或切到 Lists 时取消自动定位。
+- 对话框的 `localStorage` 与侧栏隔离。通过 `delivery-radar.save-settings` 将设置传回侧栏，由侧栏保存。
+- 计算行位置和拖放目标时，计入按缩放比例换算后的 Trains 实测高度。
+- 程序可用 `scroll_to_item` 定位行。索引按列表的所有直接子项计算，包括 Trains 和各组标题。
 - `.tooltip()` 只接受字符串且用外壳自己的样式，所以用 `HoverCard`；它不会翻转，窗口底部的控件要自己向上打开。详情卡片是实色的：T3 的毛玻璃会模糊背后内容，mod 做不到。
 - 不做自动 Settle。Settle 从不影响进程。
 

@@ -1,4 +1,4 @@
-import { div } from "gpui-kit";
+import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { button, radiusOf } from "./button.js";
 import { glow, tip } from "./tip.js";
@@ -9,7 +9,15 @@ import { openSettings } from "./delivery-settings.js";
 const showStrip = view => !(view.height < 240);
 const configuredHosts = view => [...view.delivery.hosts.values()].filter(s => s.prefs.roots.length);
 
+export const railFirst = "rail-needs";
+export const railFolded = view => view.width < 160;
+
 export function cockpitStopVisible(view, id) {
+  if (railFolded(view)) {
+    if (id === "rail-undo") return Boolean(view.notice?.live);
+    if (id === "rail-trains" || id === "rail-intake") return configuredHosts(view).length > 0;
+    return id === railFirst || id === "rail-working";
+  }
   if (["inbox-search", "inbox-scope", "inbox-new-space", "inbox-new-tab"].includes(id)) return true;
   if (view.inline.query) return id === "inbox-search-clear";
   if (id === "cockpit-setup") return showStrip(view) && !configuredHosts(view).length;
@@ -56,19 +64,52 @@ export function cockpitFrame(view, tree, model, t) {
       .role("button").accessibility_label("Set up delivery").cursor_pointer().justify_center()
       .text_color(t.accent).text_size(12).child("Set up delivery").on_click((_, cx) => setup(cx))));
   } else {
-    let running = 0, intake = 0, unknown = false;
-    for (const { snapshot } of configured) {
-      if (!snapshot) unknown = true;
-      for (const wiki of snapshot?.wikis ?? []) for (const { train, inbox } of wiki.projects) {
-        if (train?.state === "running") running++;
-        for (const key of intakeFields) {
-          if (inbox[key] === null) unknown = true;
-          else intake += inbox[key];
-        }
-      }
-    }
+    const { running, intake } = deliveryCounts(configured);
     stats.child(cell("Trains", running, t.working))
-      .child(cell("Intake", unknown ? intake ? intake + "+" : "—" : intake, t.accent));
+      .child(cell("Intake", intake, t.accent));
   }
   tree.child(stats);
+}
+
+function deliveryCounts(configured) {
+  let running = 0, intake = 0, unknown = false;
+  for (const { snapshot } of configured) {
+    if (!snapshot) unknown = true;
+    for (const wiki of snapshot?.wikis ?? []) for (const { train, inbox } of wiki.projects) {
+      if (train?.state === "running") running++;
+      for (const key of intakeFields) {
+        if (inbox[key] === null) unknown = true;
+        else intake += inbox[key];
+      }
+    }
+  }
+  return { running, intake: unknown ? intake ? intake + "+" : "—" : intake };
+}
+
+export function cockpitRail(view, model, t) {
+  const rail = v_flex().id("cockpit-rail").size_full().items_center().gap(4);
+  const cell = (id, icon, name, value, color, target, agent = null) => {
+    const enabled = parseInt(value, 10) > 0;
+    const hint = enabled ? target : value === "—" ? "Count unavailable" : "None";
+    const label = name + " " + value + " · " + hint;
+    const ink = enabled ? color : t.dim;
+    const control = v_flex().id(id).role("button").accessibility_label(label)
+      .size(36).flex_none().items_center().justify_center().rounded(6).text_color(ink)
+      .child(svg("mods/delivery-radar/icons/" + icon + ".svg").size(15).text_color(ink))
+      .child(div().text_size(11).child(String(value)))
+      .when(enabled, el => el.cursor_pointer().hover(h => h.bg(t.hover))
+        .on_click((_, cx) => view.activateRail(id, agent, cx)));
+    rail.child(tip(view, t, id, label, stop(view, t, id, control), { below: true }));
+  };
+  cell(railFirst, "triangle-alert", "Needs you", model.needsYou.length, t.blocked, "Show first agent", model.needsYou[0]);
+  cell("rail-working", "circle-dashed", "Working", model.work.length, t.working, "Show first agent", model.work[0]);
+  const configured = configuredHosts(view);
+  if (configured.length) {
+    const { running, intake } = deliveryCounts(configured);
+    cell("rail-trains", "git-branch", "Trains", running, t.working, "Open Delivery");
+    cell("rail-intake", "folder-plus", "Intake", intake, t.accent, "Open Delivery");
+  }
+  const notice = view.notice;
+  if (notice?.live) cell("rail-undo", "undo", "Undo", notice.count, t.accent, notice.action);
+  return rail;
 }

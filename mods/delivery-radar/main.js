@@ -6,11 +6,11 @@ import { deliveryLinks } from "./delivery-model.js";
 import { deliveryBoard } from "./delivery-board.js";
 import { initSettings, settingsDialog } from "./settings-dialog.js";
 import { openSettings, settingsProblem, deliveryPreferences } from "./delivery-settings.js";
-import { cockpitFrame, cockpitStopVisible } from "./cockpit.js";
+import { cockpitFrame, cockpitStopVisible, cockpitRail, railFirst, railFolded } from "./cockpit.js";
 import { cockpitPreferences, displayPreferences, saveCockpit } from "./cockpit-prefs.js";
 import { View } from "gpui-kit";
 import { v_flex, InputState, ScrollHandle } from "gpui-base";
-import { checking, agents, terminals, panes, spaces, focused, theme, shared, setShared, setAgentOrder, props, nextCommand, settings, layout, window } from "herdr";
+import { checking, agents, terminals, panes, spaces, focused, theme, shared, setShared, setAgentOrder, props, nextCommand, settings, layout, window, run } from "herdr";
 import { modStatus, programOf } from "./name.js";
 import { descendants, ownStatus, stillSettled, terminalByAddress } from "./tree.js";
 import { inboxFacts } from "./facts.js";
@@ -138,7 +138,7 @@ export default class Inbox extends View {
     });
     // The cards' times (5m, 2h) move on by the minute, as T3's do.
     cx.timer.every(60000, (cx) => {
-      if (this.cockpit.view === "overview" && !this.inline.query && inboxVisible()) cx.notify();
+      if (!railFolded(this) && this.cockpit.view === "overview" && !this.inline.query && inboxVisible()) cx.notify();
     });
     // `delivery-radar.settle`: the settle key standalone (keys.json); the layout binds `t3-tabs.settle`, which the tab bar handles even when hidden.
     // `delivery-radar.custom-snooze:<address>:<wake ms>`: the Custom dialog, a copy of this mod with no loop of its own.
@@ -155,8 +155,13 @@ export default class Inbox extends View {
         else if (command === "settle") this.settleKey(cx);
         else if (command.startsWith("custom-snooze:")) this.customSnooze(command.slice("custom-snooze:".length), cx);
         else if (command === "undo") await this.undo(cx);
-        // pane.go onto this list (mod.json's "focusable"): the keyboard starts at Search.
+        // pane.go onto this list (mod.json's "focusable"): start at the first visible control.
         else if (command === "focus") {
+          if (railFolded(this)) {
+            /** @type {any} */ (this).fs.last = null;
+            enter(this, cx, railFirst);
+            continue;
+          }
           const previous = /** @type {any} */ (this).fs.last;
           enter(this, cx, "inbox-search");
           if (this.inline.query || !previous || previous === "inbox-search") this.inlineInput.focus();
@@ -198,9 +203,25 @@ export default class Inbox extends View {
     this.hovered = this.details = this.detailsOut = this.napMenu = this.hot = null;
     this.drag = this.sweep = this.back = this.landed = this.motion = null;
     view.fs.last = null;
-    if (view.fs.keyboard && !this.inlineFocused && !cockpitStopVisible(this, active)) focusStop(this, "inbox-search");
     this.clockAt = Infinity;
     this.deliveryClocks = [];
+    const folded = railFolded(this);
+    if (view.fs.keyboard && (folded || !this.inlineFocused) && !cockpitStopVisible(this, active))
+      focusStop(this, folded ? railFirst : "inbox-search");
+  }
+
+  activateRail(id, agent, cx) {
+    if (sidebarParts(layout()).rail) run("layout.resize", { id: "sidebar", px: this.wideWidth ?? 300 });
+    if (id === "rail-undo") return this.undo(cx);
+    this.clearInline(cx);
+    this.searchRoute = null;
+    if (!agent) return this.selectView("delivery", cx);
+    this.selectView("overview", cx);
+    if (id === "rail-working" && !this.workOpen) {
+      this.workOpen = true;
+      localStorage.setItem("working.open", "true");
+    }
+    this.requestReveal(agent.address, cx, "", true);
   }
 
   selectView(name, cx) {
@@ -219,10 +240,10 @@ export default class Inbox extends View {
   }
 
   // A route reveal follows the viewed row. A search reveal follows one result for that exact query.
-  requestReveal(address, cx, query = "") {
+  requestReveal(address, cx, query = "", explicit = false) {
     this.cancelReveal();
     if (!address || !(query ? this.searchScroll : this.listScroll)) return;
-    const request = this.reveal = { address, query, ready: false };
+    const request = this.reveal = { address, query, explicit, ready: false };
     // The next draw resolves the latest destination against its actual children.
     this.revealTimer = cx.timer.after(0, (cx) => {
       if (this.reveal !== request) return;
@@ -237,7 +258,7 @@ export default class Inbox extends View {
     const request = this.reveal;
     if (!request) return;
     const { address, query, ready } = request;
-    if (query ? query !== searchQuery : searchQuery || address !== inView || this.hovered === address) { this.cancelReveal(); return; }
+    if (query ? query !== searchQuery : searchQuery || (!request.explicit && address !== inView) || this.hovered === address) { this.cancelReveal(); return; }
     if (!ready) return;
     const index = indices.get(address);
     this.cancelReveal();
@@ -480,21 +501,44 @@ export default class Inbox extends View {
     const model = this.compute(cx, false), { leading: cards, ordered, napRows, inView, inboxMode } = model;
     const tree = v_flex().id("delivery-radar-root").relative().size_full().min_h(0).bg(t.chrome).text_size(14)
       .on_size_change((size, cx) => {
-        const short = this.height < 240;
+        const short = this.height < 240, folded = railFolded(this);
         this.height = size.height / zoom;
         this.width = size.width / zoom;
-        if (short !== (this.height < 240)) cx.notify();
+        if (this.width >= 160) this.wideWidth = this.width;
+        if (folded !== railFolded(this)) {
+          if (!folded) {
+            this.clearBody();
+            // Mouse entry can focus the input before a keyboard walk has started.
+            if (this.inlineFocused && !onStop(this)) enter(this, cx, railFirst);
+          } else {
+            // Keep the explicit reveal queued by the rail until the list draws.
+            /** @type {any} */ (this).fs.last = null;
+            if (onStop(this)?.startsWith("rail-")) focusStop(this, "inbox-search");
+          }
+          cx.notify();
+        } else if (short !== (this.height < 240)) cx.notify();
       });
     let drawn = new Set();
     const { query } = this.inline;
     this.deliveryClocks = [];
-    const overview = !query && this.cockpit.view === "overview";
+    const folded = railFolded(this);
+    const overview = !folded && !query && this.cockpit.view === "overview";
     if (!overview) {
       this.clockAt = Infinity;
       this.worktrees.frame().flush(cx);
       this.publishRows(inboxMode, cards, [...napRows, ...model.rows], inView, ordered);
     }
-    if (query) {
+    if (folded) {
+      const active = onStop(this);
+      // A notice or host can disappear independently of a resize. Focus outside render.
+      if (active && !cockpitStopVisible(this, active)) cx.timer.after(0, cx => {
+        if (railFolded(this) && onStop(this) === active && !cockpitStopVisible(this, active)) {
+          focusStop(this, railFirst);
+          cx.notify();
+        }
+      });
+      tree.child(cockpitRail(this, model, t));
+    } else if (query) {
       const results = inboxSearchResults(model, query);
       const at = results[this.inlineIndex(results)]?.a.address ?? null;
       if (at !== this.inline.at) {
