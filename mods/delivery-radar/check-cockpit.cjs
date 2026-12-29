@@ -386,13 +386,35 @@ test("rail follows measured logical width, theme, strip totals and disabled stat
     assert.deepEqual(n.style.text_color, [color]);
     assert.ok(n.handlers.on_click);
     assert.ok(n.style.accessibility_label[0].includes(texts(n)[0]));
-    assert.ok(find(f.tree, "tip-over-rail-" + key));
   }
   f.event("rail-intake", "on_click");
   assert.equal(f.mod.cockpit.view, "delivery");
   local.snapshot = null; f.render();
   assert.deepEqual(texts(f.tree), ["1", "1", "0", "—"]);
   assert.equal(cell("intake").handlers.on_click, undefined);
+});
+
+for (const [key, label] of [
+  ["needs", "Needs you 1 · Show first agent"],
+  ["working", "Working 0 · None"],
+  ["intake", "Intake — · Count unavailable"],
+]) test("rail hover shows " + label, () => {
+  const f = fixture();
+  f.add("A", "blocked");
+  configureRail(f).snapshot = null;
+  f.render(); measureRail(f, 44);
+  const id = "rail-" + key;
+  const body = () => kit.walk(f.tree).find(n => n.key?.startsWith("tip-body-" + id + "-"));
+  find(f.tree, id).handlers.on_hover(true, f.cx);
+  find(f.tree, "tip-over-" + id).handlers.on_hover(true, f.cx);
+  f.render(f.now + 149);
+  assert.equal(body(), undefined);
+  f.render(f.now + 1);
+  assert.deepEqual(texts(body()), [label]);
+  // The popup fades in after Herdr reports its first layout.
+  f.event(body().key, "on_size_change");
+  f.render();
+  assert.deepEqual(body().style.opacity, [1]);
 });
 
 test("folded query and Delivery keep publishing, Settle and Undo without body work", async () => {

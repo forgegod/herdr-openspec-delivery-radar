@@ -97,6 +97,7 @@ export function cockpitRail(view, model, t) {
       .size(36).flex_none().items_center().justify_center().rounded(6).text_color(ink)
       .child(svg("mods/delivery-radar/icons/" + icon + ".svg").size(15).text_color(ink))
       .child(div().text_size(11).child(String(value)))
+      .on_hover(glow(view, id))
       .when(enabled, el => el.cursor_pointer().hover(h => h.bg(t.hover))
         .on_click((_, cx) => view.activateRail(id, agent, cx)));
     rail.child(tip(view, t, id, label, stop(view, t, id, control), { below: true }));
