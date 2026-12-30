@@ -15,7 +15,12 @@ export function deliveryIssue(d) {
   return !(d.field === "train" && d.reason === "handover-without-grant");
 }
 
-function deliveryEvidence(diagnostics, vault, project, field) {
+function idleRecordsMissing(d, p) {
+  return p?.lanes?.now === 0 && d.field === "records_root" && d.reason === "ENOENT"
+    && (d.severity == null || d.severity === "info");
+}
+
+function deliveryEvidence(diagnostics, vault, project, field, p) {
   const sources = {
     train: ["grant", "train", "runner.lock", "records_root"],
     paused: ["paused", "grant", "records_root"], budget: ["budget", "records_root"],
@@ -25,38 +30,88 @@ function deliveryEvidence(diagnostics, vault, project, field) {
   const candidates = sources.map(key => [project, key]);
   if (sources.includes("bus")) candidates.push([null, "bus"]);
   candidates.push([null, "bindings"]);
-  let info;
+  let idle, info;
   for (const [owner, key] of candidates) {
     for (const d of diagnostics) {
       if (d.vault !== vault || d.project !== owner || d.field !== key) continue;
-      if (deliveryIssue(d)) return d;
-      info ??= d;
+      if (idleRecordsMissing(d, p)) idle ??= d;
+      else if (deliveryIssue(d)) return d;
+      else info ??= d;
     }
   }
-  return info;
+  return idle ?? info;
 }
 
-export function deliveryReason(diagnostics, vault, project, field, fallback = "Unavailable") {
-  return deliveryEvidence(diagnostics, vault, project, field)?.reason || fallback;
+export function deliveryReason(diagnostics, vault, project, field, fallback = "Unavailable", p) {
+  return deliveryEvidence(diagnostics, vault, project, field, p)?.reason || fallback;
+}
+
+function intakeLabel(sum, incomplete) {
+  return incomplete ? (sum ? sum + "+" : "—") : String(sum);
+}
+
+function evidenceLines(evidence, owners) {
+  const groups = new Map(), failures = [], idle = [];
+  for (const d of evidence) {
+    const owner = owners.get(d.project);
+    if (!owner) {
+      failures.push([d.project, d.field, d.reason].filter(Boolean).join(" · "));
+      continue;
+    }
+    const missing = idleRecordsMissing(d, owner);
+    const key = JSON.stringify([d.field, d.reason, d.severity, missing]);
+    if (!groups.has(key)) groups.set(key, { d, missing, names: new Set() });
+    groups.get(key).names.add(d.project);
+  }
+  for (const { d, missing, names } of groups.values()) {
+    const lines = missing ? idle : failures;
+    let cause = d.field + " · " + d.reason;
+    if (missing) cause += " · Idle · records missing (possibly uninitialized)";
+    if (names.size <= 3) {
+      for (const name of names) lines.push(name + " · " + cause);
+    } else {
+      const sample = [...owners.keys()].filter(name => names.has(name)).slice(0, 2);
+      if (d.severity != null) cause += " · " + d.severity;
+      lines.push(names.size + " projects (" + sample.join(", ") + ", +" + (names.size - 2) + " more) · " + cause);
+    }
+  }
+  return failures.concat(idle);
 }
 
 export function deliveryIntake(wiki, diagnostics, projects = wiki.projects, issues = []) {
   let total = 0, unknown = false;
-  const details = [], evidence = new Set(issues);
-  for (const { project, inbox } of projects) {
-    const parts = intakeFields.map(field => {
-      const value = inbox[field];
-      if (value === null) {
-        unknown = true;
-        const source = deliveryEvidence(diagnostics, wiki.vault, project, field);
-        if (source) evidence.add(source);
-      } else total += value;
-      return field + " " + (value ?? "—");
-    });
-    details.push(project + " · " + parts.join(", "));
+  const owners = new Map(projects.map(p => [p.project, p]));
+  const evidence = new Set(issues.filter(d => d.vault === wiki.vault));
+  // Keep failures alongside idle context even when every intake count is known.
+  const idleOwners = new Set();
+  for (const d of diagnostics) {
+    if (d.vault === wiki.vault && idleRecordsMissing(d, owners.get(d.project))) idleOwners.add(d.project);
   }
-  for (const d of evidence) details.push([d.project, d.field, d.reason].filter(Boolean).join(" · "));
-  return { label: unknown ? (total ? total + "+" : "—") : String(total), tooltip: details.join("\n") };
+  if (idleOwners.size) {
+    for (const d of diagnostics) {
+      if (d.vault === wiki.vault && idleOwners.has(d.project) && deliveryIssue(d)) evidence.add(d);
+    }
+  }
+  const parts = intakeFields.map(field => {
+    let sum = 0, incomplete = false;
+    for (const p of projects) {
+      const value = p.inbox[field];
+      if (value === null) {
+        incomplete = true;
+        const source = deliveryEvidence(diagnostics, wiki.vault, p.project, field, p);
+        if (source) evidence.add(source);
+      } else sum += value;
+    }
+    total += sum;
+    unknown ||= incomplete;
+    return field + " " + intakeLabel(sum, incomplete);
+  });
+  const details = [];
+  if (projects.length) {
+    const title = projects.length === 1 ? projects[0].project : projects.length + " projects";
+    details.push(title + " · " + parts.join(", "));
+  }
+  return { label: intakeLabel(total, unknown), tooltip: details.concat(evidenceLines(evidence, owners)).join("\n") };
 }
 
 // Compare components on the same host only. A matching prefix must end at a separator.

@@ -24,7 +24,7 @@ function trainCard(view, model, state, wiki, p, id, t) {
     .tooltip([state.host ?? "This computer", wikiName(wiki), p.project, p.train?.reason].filter(Boolean).join(" · "));
   if (focus) deliveryControl(view, t, id, row.role("button").accessibility_label(p.project)
     .hover(h => h.bg(t.hover)).active(h => h.bg(t.selected)), focus);
-  const reason = (field, fallback) => deliveryReason(state.snapshot.diagnostics, wiki.vault, p.project, field, fallback);
+  const reason = (field, fallback) => deliveryReason(state.snapshot.diagnostics, wiki.vault, p.project, field, fallback, p);
   return { row, focus, reason };
 }
 
@@ -33,9 +33,10 @@ function drawWiki(view, panel, model, state, wiki, id, t, now, visible) {
   const issues = diagnostics.filter(d => d.vault === wiki.vault && deliveryIssue(d));
   const total = deliveryIntake(wiki, diagnostics, wiki.projects, issues), open = !folded.has(wiki.vault);
   const count = wiki.projects.length;
+  const alias = wiki.alias.trim() && wiki.alias !== wiki.vault ? wiki.alias : "";
   const header = h_flex().id(id).h(28).flex_none().items_center().gap(4).font_medium().text_size(11)
     .role("button").accessibility_label(wikiName(wiki))
-    .tooltip([wiki.alias, wiki.vault, total.tooltip].join("\n"))
+    .tooltip([alias, wiki.vault, total.tooltip].filter(Boolean).join("\n"))
     .child(deliveryIcon("folder-git-2"))
     .child(div().truncate().flex_1().min_w(0).child(wikiName(wiki)))
     .child(count + (count === 1 ? " project" : " projects"))
