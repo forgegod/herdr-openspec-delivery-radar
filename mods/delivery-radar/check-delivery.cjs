@@ -864,6 +864,18 @@ test("nine idle projects share one summary and cause while retaining badges and 
   }
 });
 
+test("blank severities share a grouped cause without a trailing separator and retain issue counts", () => {
+  const f = fixture(), data = recordsFleet(4);
+  f.mod.selectView("delivery", f.cx);
+  for (const severities of [["", "", "", ""], [" ", " ", " ", " "], ["", " ", "\t", ""]]) {
+    data.diagnostics.forEach((d, i) => { d.severity = severities[i]; });
+    f.mod.delivery.hosts.get(null).snapshot = f.context.parseFleet(JSON.stringify(data));
+    const header = find(f.render(), "delivery-local-wiki-0");
+    assert.ok(texts(header).includes("4 issues"));
+    assert.equal(header.style.tooltip[0].split("\n").at(-1), "4 projects (p0, p1, +2 more) · records_root · ENOENT");
+  }
+});
+
 test("grouping counts distinct known owners per vault, severity and classification", () => {
   const { deliveryIntake } = fixture().context, data = recordsFleet(8), [wiki] = data.wikis;
   const reports = data.diagnostics, tip = () => deliveryIntake(wiki, reports, wiki.projects, reports).tooltip;
@@ -897,6 +909,14 @@ test("idle records require exact v1 evidence and numeric zero Now", () => {
     p.lanes.now = now;
     check(base, false);
   }
+});
+
+test("vault bindings failure overrides idle records in either diagnostic order", () => {
+  const { deliveryReason } = fixture().context, data = recordsFleet(1), [wiki] = data.wikis;
+  const [idle] = data.diagnostics, [p] = wiki.projects;
+  const failure = { vault: wiki.vault, project: null, field: "bindings", reason: "Invalid JSON" };
+  for (const diagnostics of [[idle, failure], [failure, idle]])
+    assert.equal(deliveryReason(diagnostics, wiki.vault, p.project, "pending_notes", undefined, p), failure.reason);
 });
 
 test("stronger records failures precede idle evidence in either order", () => {

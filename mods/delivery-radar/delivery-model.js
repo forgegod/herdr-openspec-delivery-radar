@@ -59,11 +59,12 @@ function evidenceLines(evidence, owners) {
       continue;
     }
     const missing = idleRecordsMissing(d, owner);
-    const key = JSON.stringify([d.field, d.reason, d.severity, missing]);
-    if (!groups.has(key)) groups.set(key, { d, missing, names: new Set() });
+    const severity = typeof d.severity === "string" ? d.severity.trim() : "";
+    const key = JSON.stringify([d.field, d.reason, severity, missing]);
+    if (!groups.has(key)) groups.set(key, { d, severity, missing, names: new Set() });
     groups.get(key).names.add(d.project);
   }
-  for (const { d, missing, names } of groups.values()) {
+  for (const { d, severity, missing, names } of groups.values()) {
     const lines = missing ? idle : failures;
     let cause = d.field + " · " + d.reason;
     if (missing) cause += " · Idle · records missing (possibly uninitialized)";
@@ -71,7 +72,7 @@ function evidenceLines(evidence, owners) {
       for (const name of names) lines.push(name + " · " + cause);
     } else {
       const sample = [...owners.keys()].filter(name => names.has(name)).slice(0, 2);
-      if (d.severity != null) cause += " · " + d.severity;
+      if (severity) cause += " · " + severity;
       lines.push(names.size + " projects (" + sample.join(", ") + ", +" + (names.size - 2) + " more) · " + cause);
     }
   }
