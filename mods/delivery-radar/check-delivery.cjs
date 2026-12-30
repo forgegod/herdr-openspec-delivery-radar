@@ -135,7 +135,9 @@ test("shared bus evidence appears once per tooltip and never explains missing no
   const clean = render();
   assert.deepEqual(texts(clean), ["team-delivery-wiki", "2 projects", "Intake 4+"]);
   assert.doesNotMatch(clean.style.tooltip[0], /Bus not configured|Unavailable/);
-  assert.match(clean.style.tooltip[0], /incoming —, pending —, held —, pending_notes 0/);
+  assert.match(clean.style.tooltip[0], /2 projects · incoming —, pending —, held —, pending_notes 4/);
+  const row = find(f.tree, "delivery-local-wiki-0-project-0");
+  assert.ok(kit.walk(row).some(n => n.style.tooltip?.[0].includes("pending_notes 0")));
   data.diagnostics.push({ vault: wiki.vault, project: null, field: "bus", reason: "Redirected or missing directory" });
   const header = render();
   assert.ok(texts(header).includes("1 issue"));
@@ -805,5 +807,133 @@ test("only absent or informational severity allows a routine bus diagnostic to h
     host.snapshot = f.context.parseFleet(JSON.stringify(data));
     const header = find(f.render(), "delivery-local-wiki-0");
     assert.deepEqual(texts(header).filter(s => / issues?$/.test(s)), expected, String(severity));
+  }
+});
+
+const idleRecords = "Idle · records missing (possibly uninitialized)";
+
+function recordsFleet(count) {
+  const data = fleetData(), [wiki] = data.wikis, [base] = wiki.projects;
+  wiki.alias = wiki.vault;
+  wiki.projects = Array.from({ length: count }, (_, i) => ({
+    ...base, project: "p" + i, lanes: { ...base.lanes, now: 0 },
+    inbox: { incoming: 0, pending: 0, held: 0, pending_notes: 0 },
+  }));
+  // delivery-wiki 1.42.4 does not identify default versus custom records paths.
+  data.diagnostics = wiki.projects.map(({ project }) =>
+    ({ vault: wiki.vault, project, field: "records_root", reason: "ENOENT" }));
+  return data;
+}
+
+test("empty wiki headers preserve exact identity lines and vault failures", () => {
+  const f = fixture(), data = recordsFleet(0), [wiki] = data.wikis;
+  f.mod.selectView("delivery", f.cx);
+  f.mod.delivery.hosts.get(null).snapshot = data;
+  const tip = () => find(f.render(), "delivery-local-wiki-0").style.tooltip[0];
+  assert.equal(tip(), "/vault");
+  wiki.alias = "/Vault";
+  assert.equal(tip(), "/Vault\n/vault");
+  wiki.alias = "  ";
+  assert.equal(tip(), "/vault");
+  data.diagnostics.push({ vault: wiki.vault, project: null, field: "bindings", reason: "Invalid JSON at offset 9" });
+  assert.equal(tip(), "/vault\nbindings · Invalid JSON at offset 9");
+});
+
+test("nine idle projects share one summary and cause while retaining badges and individual detail", () => {
+  const f = fixture(), data = recordsFleet(9), [wiki] = data.wikis;
+  wiki.projects[0].inbox = { incoming: 2, pending: null, held: 0, pending_notes: 4 };
+  wiki.projects[1].inbox.incoming = null;
+  data.diagnostics.reverse();
+  const host = f.mod.delivery.hosts.get(null);
+  host.snapshot = f.context.parseFleet(JSON.stringify(data));
+  f.mod.selectView("delivery", f.cx);
+  for (const folded of [false, true]) {
+    if (folded) host.folded.add(wiki.vault);
+    const header = find(f.render(), "delivery-local-wiki-0");
+    assert.ok(texts(header).includes("9 issues"));
+    assert.ok(texts(header).includes("Intake 6+"));
+    assert.equal(header.style.tooltip[0], [
+      "/vault", "9 projects · incoming 2+, pending —, held 0, pending_notes 4",
+      "9 projects (p0, p1, +7 more) · records_root · ENOENT · " + idleRecords,
+    ].join("\n"));
+    if (!folded) {
+      const row = find(f.tree, "delivery-local-wiki-0-project-8");
+      assert.ok(kit.walk(row).some(n => n.style.tooltip?.[0] ===
+        "p8 · incoming 0, pending 0, held 0, pending_notes 0\np8 · records_root · ENOENT · " + idleRecords));
+    }
+  }
+});
+
+test("blank severities share a grouped cause without a trailing separator and retain issue counts", () => {
+  const f = fixture(), data = recordsFleet(4);
+  f.mod.selectView("delivery", f.cx);
+  for (const severities of [["", "", "", ""], [" ", " ", " ", " "], ["", " ", "\t", ""]]) {
+    data.diagnostics.forEach((d, i) => { d.severity = severities[i]; });
+    f.mod.delivery.hosts.get(null).snapshot = f.context.parseFleet(JSON.stringify(data));
+    const header = find(f.render(), "delivery-local-wiki-0");
+    assert.ok(texts(header).includes("4 issues"));
+    assert.equal(header.style.tooltip[0].split("\n").at(-1), "4 projects (p0, p1, +2 more) · records_root · ENOENT");
+  }
+});
+
+test("grouping counts distinct known owners per vault, severity and classification", () => {
+  const { deliveryIntake } = fixture().context, data = recordsFleet(8), [wiki] = data.wikis;
+  const reports = data.diagnostics, tip = () => deliveryIntake(wiki, reports, wiki.projects, reports).tooltip;
+  for (const d of reports.slice(3)) d.severity = "warning";
+  reports.push({ ...reports[0] }, { ...reports[0], project: "P0" }, { ...reports[0], project: null });
+  assert.equal(tip().split(idleRecords).length - 1, 3);
+  assert.match(tip(), /5 projects \(p3, p4, \+3 more\) · records_root · ENOENT · warning/);
+  delete reports[3].severity;
+  assert.match(tip(), /4 projects \(p0, p1, \+2 more\) · records_root · ENOENT · Idle/);
+  assert.match(tip(), /\nP0 · records_root · ENOENT\nrecords_root · ENOENT\n/);
+  wiki.projects[3].lanes.now = 1;
+  assert.equal(tip().split(idleRecords).length - 1, 3);
+  reports[2].vault = "/other";
+  assert.doesNotMatch(tip(), /\np2 ·/);
+});
+
+test("idle records require exact v1 evidence and numeric zero Now", () => {
+  const { deliveryIntake, deliveryIssue } = fixture().context, data = recordsFleet(1), [wiki] = data.wikis;
+  const [base] = data.diagnostics, [p] = wiki.projects;
+  const check = (d, expected) => {
+    assert.equal(deliveryIssue(d), true);
+    const tip = deliveryIntake(wiki, [d], [p], [d]).tooltip;
+    assert.equal(tip.includes(idleRecords), expected);
+    if (expected) assert.ok(tip.endsWith("records_root · ENOENT · " + idleRecords));
+  };
+  for (const severity of [undefined, null, "info"]) check({ ...base, severity }, true);
+  for (const severity of ["warning", "error", " INFO ", "unknown", false]) check({ ...base, severity }, false);
+  for (const patch of [{ project: "P0" }, { project: null }, { field: "grant" }, { reason: "ENOENT " }, { reason: "enoent" }])
+    check({ ...base, ...patch }, false);
+  for (const now of [1, null, undefined, "0"]) {
+    p.lanes.now = now;
+    check(base, false);
+  }
+});
+
+test("vault bindings failure overrides idle records in either diagnostic order", () => {
+  const { deliveryReason } = fixture().context, data = recordsFleet(1), [wiki] = data.wikis;
+  const [idle] = data.diagnostics, [p] = wiki.projects;
+  const failure = { vault: wiki.vault, project: null, field: "bindings", reason: "Invalid JSON" };
+  for (const diagnostics of [[idle, failure], [failure, idle]])
+    assert.equal(deliveryReason(diagnostics, wiki.vault, p.project, "pending_notes", undefined, p), failure.reason);
+});
+
+test("stronger records failures precede idle evidence in either order", () => {
+  const f = fixture(), data = recordsFleet(1), [wiki] = data.wikis, [p] = wiki.projects;
+  const [idle] = data.diagnostics;
+  const reasons = ["Unsafe record permissions", "Redirected directory", "Grant project mismatch", "EACCES", "Invalid JSON"];
+  f.mod.selectView("delivery", f.cx);
+  for (const reason of reasons) for (const reverse of [false, true]) {
+    p.inbox.pending_notes = reverse ? null : 0;
+    const failure = { ...idle, reason: reason + " at /full/path" };
+    data.diagnostics = reverse ? [failure, idle] : [idle, failure];
+    f.mod.delivery.hosts.get(null).snapshot = f.context.parseFleet(JSON.stringify(data));
+    const header = find(f.render(), "delivery-local-wiki-0"), row = find(f.tree, "delivery-local-wiki-0-project-0");
+    assert.ok(texts(header).includes("2 issues"));
+    assert.equal(holding(row, "No budget data").style.tooltip[0], failure.reason);
+    const detail = kit.walk(row).find(n => n.style.tooltip?.[0].includes("pending_notes")).style.tooltip[0];
+    for (const tip of [header.style.tooltip[0], detail])
+      assert.ok(tip.endsWith("p0 · records_root · " + failure.reason + "\np0 · records_root · ENOENT · " + idleRecords));
   }
 });
