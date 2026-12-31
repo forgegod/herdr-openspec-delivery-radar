@@ -75,7 +75,9 @@ const fleetAdvice = new Map([
     "Wave claim or settlement slot is outside the grant", "Duplicate wave claim", "Unsettled earlier wave"]
     .map(code => [code, "Wave history is inconsistent. Check claims and settlements in order against the grant’s wave limits."]),
   ...["Invalid extension history", "Missing extension ledger", "Extension ledger rollback or invalid count",
-    "Missing extension receipt", "Extension receipt mismatch", "Extension grant mismatch"]
+    "Missing extension receipt", "Extension receipt mismatch", "Extension grant mismatch",
+    "Invalid extension timestamp", "Invalid feedback credit", "Daily extension cap exceeded or changed",
+    "Extension outside grant time bounds", "Extension exceeds absolute expiry or safe bounds", "Extension in the future"]
     .map(code => [code, "Extension history is incomplete or inconsistent. Compare the extension ledger and receipts with the current grant."]),
   ...["Invalid run or dispatch entry", "Invalid ledger event sequence", "Future event", "Duplicate ledger event"]
     .map(code => [code, "Budget events failed validation. Check budget ledger entries for incorrect timestamps, ordering and duplicates."]),
@@ -88,6 +90,7 @@ const fleetAdvice = new Map([
   ["Missing or invalid wave recap evidence", "Wave recap unavailable or invalid. Check recap.json against the wave claim and settlement."],
   ["Invalid portfolio ledger schema or identity", "Budget ledger verification failed. Check the ledger schema and project identity."],
   ["Invalid budget limits", "Budget configuration is invalid. Check the budget limits against the supported ranges."],
+  ["Budget usage exceeds the supported range", "Budget usage is out of range. Check recorded usage amounts in the budget ledger."],
   ...["Evidence changed", "Record changed", "Records root changed", "Train evidence changed"]
     .map(code => [code, "Evidence changed during the check. Refresh after writes finish and retry if needed."]),
   ["Unknown grant", "Grant status is unknown. " + grantAdvice],

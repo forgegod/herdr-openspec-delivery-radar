@@ -954,7 +954,9 @@ test("fleet guidance pairs recognized causes with manual actions and secondary c
       "Wave claim or settlement slot is outside the grant", "Duplicate wave claim", "Unsettled earlier wave"]
       .map(reason => [reason, /check.*claims.*settlements.*grant/i]),
     ...["Invalid extension history", "Missing extension ledger", "Extension ledger rollback or invalid count",
-      "Missing extension receipt", "Extension receipt mismatch", "Extension grant mismatch"]
+      "Missing extension receipt", "Extension receipt mismatch", "Extension grant mismatch",
+      "Invalid extension timestamp", "Invalid feedback credit", "Daily extension cap exceeded or changed",
+      "Extension outside grant time bounds", "Extension exceeds absolute expiry or safe bounds", "Extension in the future"]
       .map(reason => [reason, /compare.*extension ledger.*receipts.*grant/i]),
     ...["Invalid run or dispatch entry", "Invalid ledger event sequence", "Future event", "Duplicate ledger event"]
       .map(reason => [reason, /check.*budget ledger.*timestamps.*duplicates/i]),
@@ -972,6 +974,7 @@ test("fleet guidance pairs recognized causes with manual actions and secondary c
     ["Invalid settlement", /settlement.*claim/], ["Missing or invalid wave recap evidence", /recap\.json.*claim/],
     ["Invalid portfolio ledger schema or identity", /ledger.*schema.*project/],
     ["Invalid budget limits", /check.*budget limits/i],
+    ["Budget usage exceeds the supported range", /check recorded usage amounts in the budget ledger/i],
     ...["Evidence changed", "Record changed", "Records root changed", "Train evidence changed"]
       .map(reason => [reason, /refresh.*retry/i]),
     ["decision-records-root-required: pin grant.decisionRecordsRoot", /Set decisionRecordsRoot.*grant\.json/],
