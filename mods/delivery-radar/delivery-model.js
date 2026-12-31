@@ -1,10 +1,10 @@
 import { run } from "herdr";
-import { intakeFields } from "./delivery-client.js";
+import { intakeFields, laneFields } from "./delivery-client.js";
 import { focusAgent } from "./zoom.js";
 import { prepareSpace } from "./space-arrival.js";
 
 export function wikiName(wiki) {
-  return wiki.alias.split(/[\\/]/).filter(Boolean).pop() || wiki.alias;
+  return deliveryLabel(wiki.alias.split(/[\\/]/).filter(Boolean).pop(), "Wiki");
 }
 
 export function deliveryIssue(d) {
@@ -46,6 +46,151 @@ export function deliveryReason(diagnostics, vault, project, field, fallback = "U
   return deliveryEvidence(diagnostics, vault, project, field, p)?.reason || fallback;
 }
 
+// Only curated codes and record identifiers cross the diagnostic display boundary.
+const readAdvice = "Evidence is unreadable. Check ownership, owner read access and directory traversal.";
+const pathAdvice = "Evidence failed path checks. Use a direct path inside the configured root without redirects.";
+const grantAdvice = "Inspect or regenerate Wave-Train grant.json for this project.";
+const lockAdvice = "Runner ownership is unclear. Compare the active runner with runner.lock and resolve conflicting ownership before retrying.";
+const jsonAdvice = "The record contains invalid JSON. Validate its syntax or regenerate the record.";
+const trainAdvice = "Train status is unverified. Check grant.json and runner.lock and refresh.";
+const fleetAdvice = new Map([
+  ["Unsafe record permissions", "Private records or handovers allow too much access. Restrict directories to 0700 and files to 0600 for owner-only access."],
+  ...["Unreadable evidence", "Unreadable directory", "EACCES", "Denied", "Access denied"].map(code => [code, readAdvice]),
+  ...["Redirected directory", "Symlinked path", "Unsafe evidence path", "Linked entry", "Invalid state path",
+    "WIKI_SYMLINK", "WIKI_INVALID_PATH"].map(code => [code, pathAdvice]),
+  ["Redirected or missing directory", "Directory missing or redirected. Verify a real directory exists under the expected root."],
+  ["ENOENT", "Expected evidence is missing. Check the location and restore or initialize the record if needed."],
+  ["No records", "Records are unavailable. Verify the records directory."],
+  ["Unavailable records root", "Records are unavailable. Verify the project records directory and checkout binding."],
+  ["Unavailable bindings", "Checkout binding unavailable. Add or verify the checkout binding in _meta/local.md."],
+  ["Duplicate project binding", "Multiple checkout bindings found. Keep one binding for this project in _meta/local.md."],
+  ["Invalid grant", "The grant is invalid. " + grantAdvice],
+  ...["Grant missing or invalid", "Missing or invalid Wave-Train grant"]
+    .map(code => [code, "The grant is missing or invalid. " + grantAdvice]),
+  ["Grant not yet issued", "The grant starts in the future. Check the system clock and wait until the issue time."],
+  ["decision-records-root-required: pin grant.decisionRecordsRoot",
+    "The decision records location is missing. Set decisionRecordsRoot in grant.json to the approved absolute directory."],
+  ["Extension writer busy", "A grant extension is in progress. Wait for the writer to finish and refresh."],
+  ...["Wave claim binding differs", "Wave settlement has no matching claim", "Wave claim slots are not contiguous",
+    "Wave claim or settlement slot is outside the grant", "Duplicate wave claim", "Unsettled earlier wave"]
+    .map(code => [code, "Wave history is inconsistent. Check claims and settlements in order against the grant’s wave limits."]),
+  ...["Invalid extension history", "Missing extension ledger", "Extension ledger rollback or invalid count",
+    "Missing extension receipt", "Extension receipt mismatch", "Extension grant mismatch",
+    "Invalid extension timestamp", "Invalid feedback credit", "Daily extension cap exceeded or changed",
+    "Extension outside grant time bounds", "Extension exceeds absolute expiry or safe bounds", "Extension in the future"]
+    .map(code => [code, "Extension history is incomplete or inconsistent. Compare the extension ledger and receipts with the current grant."]),
+  ...["Invalid run or dispatch entry", "Invalid ledger event sequence", "Future event", "Duplicate ledger event"]
+    .map(code => [code, "Budget events failed validation. Check budget ledger entries for incorrect timestamps, ordering and duplicates."]),
+  ...["Invalid entry", "Invalid staged name", "Missing note"]
+    .map(code => [code, "Intake entry is incomplete or invalid. Check intake file names and restore any missing note."]),
+  ...["Expected a confined regular file", "Record identity changed before reading",
+    "Record identity changed while reading", "Duplicate JSON field"]
+    .map(code => [code, "Record read failed. Verify a stable regular file inside the records root with unique JSON keys, then retry."]),
+  ["Invalid settlement", "Wave settlement failed verification. Compare the settlement with the matching claim and grant."],
+  ["Missing or invalid wave recap evidence", "Wave recap unavailable or invalid. Check recap.json against the wave claim and settlement."],
+  ["Invalid portfolio ledger schema or identity", "Budget ledger verification failed. Check the ledger schema and project identity."],
+  ["Invalid budget limits", "Budget configuration is invalid. Check the budget limits against the supported ranges."],
+  ["Budget usage exceeds the supported range", "Budget usage is out of range. Check recorded usage amounts in the budget ledger."],
+  ...["Evidence changed", "Record changed", "Records root changed", "Train evidence changed"]
+    .map(code => [code, "Evidence changed during the check. Refresh after writes finish and retry if needed."]),
+  ["Unknown grant", "Grant status is unknown. " + grantAdvice],
+  ["Grant project mismatch", "The grant targets another project. " + grantAdvice],
+  ["Grant project mismatch or unknown controls", "Check the grant target and supported controls. " + grantAdvice],
+  ["Invalid JSON", jsonAdvice], ["invalid-json", jsonAdvice],
+  ["Missing or oversized record", "Check record presence and size. Regenerate the record if necessary."],
+  ["Project path mismatch", "Checkout binding points to the wrong project. Correct project_path in _meta/local.md."],
+  ["Unbound vault state", "The state directory is unbound. Verify VAULT_STATE and its binding to this wiki."],
+  ["Missing intake directory", "Intake is unavailable. Restore the intake directory for the configured bus target."],
+  ["Unsupported vault", "This folder is not a supported wiki. Select a vault containing scripts/wiki.mjs."],
+  ["Expected a directory", "The configured location is not a folder. Select an existing directory."],
+  ["Unknown bus target", "Routing destination unknown. Check the bus target against registered wiki projects."],
+  ["Other bus target", "The bus routes to another project. Verify the destination if unexpected."],
+  ["Conflicting runner lock", lockAdvice], ["Unverified lock owner", lockAdvice], ["unknown-owner", lockAdvice],
+  ["Wave state without grant", "No matching grant. Verify grant.json and reconcile stale wave state with the operator."],
+  ["Runner evidence without grant", "Runner has no matching grant. Check runner.lock and verify grant.json."],
+  ["Conflicting vault state", "Vault state records disagree. Check the vault binding and refresh."],
+  ["Conflicting state", "State records disagree. Check the current vault binding and refresh."],
+  ["Missing lane", "Lane directory missing. Verify the project briefs directory."],
+  ["invalid-name", "Project name is invalid. Check the project directory name against the wiki naming rules."],
+  ["invalid-evidence", "Evidence could not be verified. Inspect the affected record and refresh."],
+  ["handover-without-grant", "Interactive handover without a grant. No action needed for interactive delivery."],
+]);
+const trainCodes = new Set(["runner.lock", "no-grant", "open-claim", "expired", "exhausted", "unspent-grant"]);
+const evidenceFields = new Set([...intakeFields, ...laneFields, "bus", "bindings", "vault", "root", "project",
+  "train", "records_root", "grant", "runner.lock", "budget", "paused"]);
+
+// Matched identities come from the wiki registry. Free-form diagnostic owners
+// and unmatched root names need stricter checks before they can be displayed.
+export function deliveryLabel(value, fallback = "Project") {
+  return typeof value === "string" && value.trim() && value.length <= 255
+    && !/[\\/\p{Cc}\u2028\u2029]/u.test(value) ? value : fallback;
+}
+
+function diagnosticLabel(value, fallback = "Project") {
+  return typeof value === "string" && /^[a-z\d][a-z\d._-]{0,63}$/i.test(value)
+    && !/(?:^|[-_.])(?:token|secret|password|bearer|gh[pousr]|github_pat|sk|xox[baprs])[-_.]|[a-z\d]{24}/i.test(value)
+    ? value : fallback;
+}
+
+function diagnosticBasename(value) {
+  const name = value.split(/[\\/]/).filter(Boolean).pop();
+  if (!name || name.length > 255 || !/^[\p{L}\p{N}][\p{L}\p{M}\p{N} ._-]*$/u.test(name)) return "";
+  const credential = /(?:^|[ ._-])(?:gh[pousr]_|github_pat_|xox[baprs]-|bearer +|sk-(?:proj-|svcacct-|[a-z\d_]{16,}))/i;
+  return credential.test(name) || /[a-z\d]{24}/i.test(name) ? "" : name;
+}
+
+export function unmatchedLabel(d) {
+  const identity = d.project == null ? diagnosticBasename(d.vault) : diagnosticLabel(d.project);
+  return [identity, "Fleet diagnostic"].filter(Boolean).join(" · ");
+}
+
+function recordHint(value) {
+  return typeof value === "string" && /^(?:_meta\/local\.md|(?:records\/)?(?:wave-train\/)?(?:grant\.json|runner\.lock(?:\/owner\.json)?|handover\.json|state\.json|recap\.json|wave-train-extensions\.json))$/.test(value);
+}
+
+function evidenceContext(d) {
+  // Match a known prefix independently, but accept detail only as a whole identifier.
+  const parts = fleetAdvice.has(d.reason) ? [d.reason] : d.reason.split(/ at |: /);
+  const code = fleetAdvice.has(parts[0]) ? parts[0] : null;
+  const inline = code && parts.length === 2 ? parts[1] : null;
+  const hints = new Set([d.path, d.hint, d.detail, inline].filter(recordHint));
+  return { code, hints };
+}
+
+function evidenceText(d, code, missing) {
+  const field = evidenceFields.has(d.field) ? d.field : "Fleet status";
+  let action = fleetAdvice.get(code) || "Fleet status could not verify this check. Inspect local project evidence and refresh.";
+  if (missing) action = "Idle · records missing (possibly uninitialized). No action needed while idle.";
+  if (code === "Expected a directory" && field === "vault")
+    action = "The wiki directory structure is incomplete. Restore the projects/ and scripts/ directories or select a supported wiki.";
+  if (code === "invalid-evidence" && field === "train") action = trainAdvice;
+  if (code === "handover-without-grant" && deliveryIssue(d))
+    action = "Handover flagged without a grant. Verify the delivery mode and check grant.json if a train was expected.";
+  return [action, field, code].filter(Boolean).join(" · ");
+}
+
+export function deliveryAdvice(d, owner, extra) {
+  const { code, hints } = evidenceContext(d);
+  const parts = [evidenceText(d, code, idleRecordsMissing(d, owner)), ...hints];
+  if (extra !== code && (trainCodes.has(extra) || fleetAdvice.has(extra))) parts.push(extra);
+  return parts.join(" · ");
+}
+
+export function trainContext(reason, unverified = false) {
+  if (trainCodes.has(reason)) return unverified ? trainAdvice + " · " + reason : reason;
+  if (typeof reason === "string" && evidenceContext({ reason }).code)
+    return deliveryAdvice({ field: "train", reason });
+  if (unverified) return trainAdvice;
+}
+
+export function deliveryExplanation(diagnostics, vault, p, field) {
+  const d = deliveryEvidence(diagnostics, vault, p.project, field, p);
+  if (field !== "train") return d ? deliveryAdvice(d, p) : "Unavailable";
+  const reason = p.train?.reason;
+  if (d) return deliveryAdvice(d, p, reason);
+  return trainContext(reason, !p.train || p.train.state === "unverified") || "Unavailable";
+}
+
 function intakeLabel(sum, incomplete) {
   return incomplete ? (sum ? sum + "+" : "—") : String(sum);
 }
@@ -55,25 +200,30 @@ function evidenceLines(evidence, owners) {
   for (const d of evidence) {
     const owner = owners.get(d.project);
     if (!owner) {
-      failures.push([d.project, d.field, d.reason].filter(Boolean).join(" · "));
+      const label = d.field === "project" && d.reason === "invalid-name" ? deliveryLabel : diagnosticLabel;
+      failures.push([d.project && label(d.project), deliveryAdvice(d)].filter(Boolean).join(" · "));
       continue;
     }
     const missing = idleRecordsMissing(d, owner);
     const severity = typeof d.severity === "string" ? d.severity.trim() : "";
     const key = JSON.stringify([d.field, d.reason, severity, missing]);
-    if (!groups.has(key)) groups.set(key, { d, severity, missing, names: new Set() });
-    groups.get(key).names.add(d.project);
+    const { code, hints } = evidenceContext(d);
+    if (!groups.has(key)) groups.set(key, { cause: evidenceText(d, code, missing), severity, missing, names: new Map() });
+    const { names } = groups.get(key);
+    if (!names.has(d.project)) names.set(d.project, new Set());
+    for (const hint of hints) names.get(d.project).add(hint);
   }
-  for (const { d, severity, missing, names } of groups.values()) {
+  for (const { cause, severity, missing, names } of groups.values()) {
     const lines = missing ? idle : failures;
-    let cause = d.field + " · " + d.reason;
-    if (missing) cause += " · Idle · records missing (possibly uninitialized)";
     if (names.size <= 3) {
-      for (const name of names) lines.push(name + " · " + cause);
+      for (const [name, hints] of names) lines.push([deliveryLabel(name), cause, ...hints].join(" · "));
     } else {
-      const sample = [...owners.keys()].filter(name => names.has(name)).slice(0, 2);
-      if (severity) cause += " · " + severity;
-      lines.push(names.size + " projects (" + sample.join(", ") + ", +" + (names.size - 2) + " more) · " + cause);
+      const sample = [...owners.keys()].filter(name => names.has(name)).slice(0, 2).map(name => deliveryLabel(name));
+      const label = names.size + " projects (" + sample.join(", ") + ", +" + (names.size - 2) + " more)";
+      const parts = [label, cause];
+      if (/^(info|warning|error|critical|fail)$/i.test(severity)) parts.push(severity);
+      for (const [name, hints] of names) if (hints.size) parts.push(deliveryLabel(name), ...hints);
+      lines.push(parts.join(" · "));
     }
   }
   return failures.concat(idle);
@@ -109,7 +259,7 @@ export function deliveryIntake(wiki, diagnostics, projects = wiki.projects, issu
   });
   const details = [];
   if (projects.length) {
-    const title = projects.length === 1 ? projects[0].project : projects.length + " projects";
+    const title = projects.length === 1 ? deliveryLabel(projects[0].project) : projects.length + " projects";
     details.push(title + " · " + parts.join(", "));
   }
   return { label: intakeLabel(total, unknown), tooltip: details.concat(evidenceLines(evidence, owners)).join("\n") };
@@ -188,7 +338,7 @@ export function deliveryLinks(hosts, model) {
 
 export function deliveryPill(link) {
   if (!link) return null;
-  const label = link.project ?? wikiName(link.wiki);
+  const label = link.project == null ? wikiName(link.wiki) : deliveryLabel(link.project);
   return { label, tone: "accent", accessibilityLabel: link.role + " · " + label };
 }
 

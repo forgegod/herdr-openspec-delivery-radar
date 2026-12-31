@@ -2,7 +2,7 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { statusMark } from "./status-mark.js";
 import { MOTION } from "./motion.js";
-import { deliveryWaveWarning } from "./delivery-model.js";
+import { deliveryLabel, deliveryWaveWarning, trainContext } from "./delivery-model.js";
 
 export function deliveryCountdown(deadline, now) {
   if (deadline == null) return { text: "—", next: Infinity };
@@ -21,18 +21,13 @@ function trainText(text, color, tip = text) {
   return div().min_w(0).truncate().text_color(color).tooltip(tip).child(text);
 }
 
-function trainExplanation(train, reason) {
-  const evidence = reason("train", train?.reason || "Unavailable");
-  return [...new Set([evidence, train?.reason].filter(Boolean))].join(" · ");
-}
-
 function trainTitle({ project, train }, reason, t) {
   const state = train?.state;
   const label = state ? state[0].toUpperCase() + state.slice(1) : "—";
-  const tip = !train || state === "unverified" ? trainExplanation(train, reason) : train.reason || label;
+  const tip = !train || state === "unverified" ? reason("train") : trainContext(train.reason) || label;
   const color = { running: t.working, held: t.blocked, crashed: t.ansi1 }[state] ?? t.muted;
   return h_flex().h(20).flex_none().items_center().gap(4)
-    .child(trainText(project, t.foreground).flex_1().text_size(14).font_medium())
+    .child(trainText(deliveryLabel(project), t.foreground).flex_1().text_size(14).font_medium())
     .when(state === "running", el => el.child(statusMark("mods/delivery-radar", t, "working")))
     .child(trainText(label, color, tip).flex_none())
     .when(train?.paused !== false, el => el.child(train?.paused
@@ -87,7 +82,7 @@ export function compactTrain(row, project, reason, now, t) {
       facts.push(trainText(label, deliveryWaveWarning(train) ? t.blocked : t.muted));
     }
     if (train.deadline_ms != null) facts.push(trainText(clock.text + " left", t.muted).flex_none());
-    if (!facts.length) facts.push(trainText("No wave data", t.muted, trainExplanation(train, reason)));
+    if (!facts.length) facts.push(trainText("No wave data", t.muted, reason("train")));
     row.child(h_flex().items_center().h(16).gap(8).children(facts));
   }
   if (budget) row.child(compactBudget(budget, t).h(16));
@@ -113,7 +108,7 @@ export function drawDeliveryTrain(row, id, project, reason, now, t) {
   const clock = deliveryCountdown(train?.deadline_ms, now);
   const left = train?.waves_remaining, max = train?.max_waves;
   const warn = deliveryWaveWarning(train);
-  const unknown = trainExplanation(train, reason);
+  const unknown = reason("train");
   const timeTip = train?.deadline_ms != null ? new Date(train.deadline_ms).toISOString()
     : train ? "The train reported no wall-time limit." : unknown;
   const remaining = left == null && max == null ? "—" : (left ?? "—") + " of " + (max ?? "—");

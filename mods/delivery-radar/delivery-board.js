@@ -6,7 +6,7 @@ import { stop } from "./focus.js";
 import { deliveryVisible, intakeFields, laneFields, missingCli } from "./delivery-client.js";
 import { openSettings, saveDelivery } from "./delivery-settings.js";
 import { compactTrain, deliveryCell, drawDeliveryTrain } from "./delivery-train-view.js";
-import { deliveryFocus, deliveryIntake, deliveryIssue, deliveryOrder, deliveryReason, supervisorTarget, wikiName } from "./delivery-model.js";
+import { deliveryFocus, deliveryIntake, deliveryIssue, deliveryOrder, deliveryAdvice, deliveryExplanation, deliveryLabel, trainContext, unmatchedLabel, supervisorTarget, wikiName } from "./delivery-model.js";
 
 function deliveryIcon(name) {
   return svg("mods/delivery-radar/icons/" + name + ".svg").size(12).flex_none();
@@ -20,11 +20,12 @@ function deliveryControl(view, t, id, el, action) {
 
 function trainCard(view, model, state, wiki, p, id, t) {
   const focus = deliveryFocus(model, state, wiki, p.project);
+  const reason = field => deliveryExplanation(state.snapshot.diagnostics, wiki.vault, p, field);
+  const context = !p.train || p.train.state === "unverified" ? reason("train") : trainContext(p.train.reason);
   const row = v_flex().id(id).flex_none().px(8).py(8).gap(4).rounded(6).text_color(t.foreground)
-    .tooltip([state.host ?? "This computer", wikiName(wiki), p.project, p.train?.reason].filter(Boolean).join(" · "));
-  if (focus) deliveryControl(view, t, id, row.role("button").accessibility_label(p.project)
+    .tooltip([state.host ?? "This computer", wikiName(wiki), deliveryLabel(p.project), context].filter(Boolean).join(" · "));
+  if (focus) deliveryControl(view, t, id, row.role("button").accessibility_label(deliveryLabel(p.project))
     .hover(h => h.bg(t.hover)).active(h => h.bg(t.selected)), focus);
-  const reason = (field, fallback) => deliveryReason(state.snapshot.diagnostics, wiki.vault, p.project, field, fallback, p);
   return { row, focus, reason };
 }
 
@@ -33,10 +34,9 @@ function drawWiki(view, panel, model, state, wiki, id, t, now, visible) {
   const issues = diagnostics.filter(d => d.vault === wiki.vault && deliveryIssue(d));
   const total = deliveryIntake(wiki, diagnostics, wiki.projects, issues), open = !folded.has(wiki.vault);
   const count = wiki.projects.length;
-  const alias = wiki.alias.trim() && wiki.alias !== wiki.vault ? wiki.alias : "";
   const header = h_flex().id(id).h(28).flex_none().items_center().gap(4).font_medium().text_size(11)
     .role("button").accessibility_label(wikiName(wiki))
-    .tooltip([alias, wiki.vault, total.tooltip].filter(Boolean).join("\n"))
+    .tooltip([wikiName(wiki), total.tooltip].filter(Boolean).join("\n"))
     .child(deliveryIcon("folder-git-2"))
     .child(div().truncate().flex_1().min_w(0).child(wikiName(wiki)))
     .child(count + (count === 1 ? " project" : " projects"))
@@ -95,7 +95,7 @@ export function deliveryBoard(view, model, t, now) {
     const { host, prefs, snapshot, online, error } = state;
     const id = "delivery-" + (host === null ? "local" : "remote-" + host);
     const name = host ?? "This computer";
-    const message = text => panel.child(div().flex_none().truncate().tooltip(text).text_color(t.muted).child(text));
+    const message = (text, tip = text) => panel.child(div().flex_none().truncate().tooltip(tip).text_color(t.muted).child(text));
     const setup = (text, key = id + "-settings") => deliveryControl(view, t, key,
       button(t, key, { text, variant: "outline", size: "micro" }), cx => openSettings(view, host, cx));
     const healthy = online && !error;
@@ -138,8 +138,10 @@ export function deliveryBoard(view, model, t, now) {
     }
     if (!snapshot) continue;
     for (const d of snapshot.diagnostics) {
-      if (!snapshot.wikis.some(w => w.vault === d.vault))
-        message([d.vault, d.project, d.field, d.reason].filter(Boolean).join(" · "));
+      if (!snapshot.wikis.some(w => w.vault === d.vault)) {
+        const label = unmatchedLabel(d);
+        message(label, label + " · " + deliveryAdvice(d));
+      }
     }
     snapshot.wikis.forEach((wiki, i) => drawWiki(view, panel, model, state, wiki, id + "-wiki-" + i, t, now, visible));
   }

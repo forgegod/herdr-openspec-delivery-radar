@@ -348,26 +348,30 @@ test("delivery rows distinguish train state, pause, zero, unavailable values and
   data.diagnostics = ["bus", "bindings", "records_root", "budget", "runner.lock", "train", "grant", "paused"]
     .map(field => ({ vault: "/vault", project: ["bus", "bindings"].includes(field) ? null : "wiki", field, reason: field }));
   assert.equal(texts(row()).filter(s => s === "—").length, 4);
-  assert.deepEqual(kit.walk(row()).filter(n => n.items.includes("—")).map(n => n.style.tooltip[0]),
+  const source = tip => tip.split(" · ").at(-1);
+  assert.deepEqual(kit.walk(row()).filter(n => n.items.includes("—")).map(n => source(n.style.tooltip[0])),
     ["grant", "grant", "The train reported no wall-time limit.", "bindings"]);
   const [bindings] = data.diagnostics.splice(1, 1);
   assert.equal(kit.walk(row()).filter(n => n.items.includes("—")).at(-1).style.tooltip[0], "Unavailable");
   data.diagnostics.splice(1, 0, bindings);
-  assert.equal(tip("Unverified"), "grant");
-  assert.equal(tip("Paused —"), "paused");
-  assert.equal(tip("No budget data"), "budget");
+  assert.equal(source(tip("Unverified")), "grant");
+  assert.equal(source(tip("Paused —")), "paused");
+  assert.equal(source(tip("No budget data")), "budget");
   data.diagnostics.pop();
-  assert.equal(tip("Paused —"), "grant");
+  assert.equal(source(tip("Paused —")), "grant");
   p.train.reason = "grant";
-  assert.equal(tip("Unverified"), "grant");
+  assert.equal(source(tip("Unverified")), "grant");
   p.train = null;
   for (const expected of ["grant", "train", "runner.lock"]) {
-    assert.equal(tip("—"), expected);
+    assert.equal(source(tip("—")), expected);
     data.diagnostics.pop();
   }
   data.diagnostics.pop();
   for (const expected of ["records_root", "bindings", "Unavailable"]) {
-    for (const label of ["—", "Paused —", "No budget data"]) assert.equal(tip(label), expected);
+    for (const label of ["—", "Paused —", "No budget data"]) {
+      if (expected === "Unavailable" && label === "—") assert.match(tip(label), /grant\.json.*runner\.lock/);
+      else assert.equal(source(tip(label)), expected);
+    }
     data.diagnostics.pop();
   }
 });
@@ -547,7 +551,7 @@ test("compact wave facts, pause evidence, budget priorities, strip totals and fo
   const card = () => find(f.render(), "cockpit-train-0");
   assert.deepEqual(texts(card()), ["wiki", "Running", "Paused —", "Wave 3", "1 of 10 left", "4m05s left",
     "daily runs paused 5 / 4 125%"]);
-  assert.equal(holding(card(), "Paused —").style.tooltip[0], "Unknown grant");
+  assert.match(holding(card(), "Paused —").style.tooltip[0], /regenerate.*Unknown grant$/);
   let stopped = 0;
   kit.fire(card(), "on_click", {}, { stop_propagation() { stopped++; } });
   assert.equal(stopped, 1);
@@ -731,10 +735,10 @@ test("parsed interactive grants distinguish legacy ambiguity, failures and expli
     const header = find(f.render(), "delivery-local-wiki-0");
     assert.deepEqual(texts(header).filter(s => / issues?$/.test(s)), badge ? [badge] : []);
     if (badge) for (const [field, message] of reports)
-      assert.ok(header.style.tooltip[0].includes("wiki · " + field + " · " + message));
+      assert.ok(header.style.tooltip[0].split("\n").some(line => line.startsWith("wiki · ") && line.endsWith(field + " · " + message)));
     else {
       const row = find(f.tree, "delivery-local-wiki-0-project-0");
-      assert.equal(holding(row, reason === handover ? "Unverified" : "Idle").style.tooltip[0], reason);
+      assert.ok(holding(row, reason === handover ? "Unverified" : "Idle").style.tooltip[0].endsWith(reason));
       assert.equal(holding(row, "No budget data").style.tooltip[0], "Unavailable");
       for (const n of kit.walk(f.tree)) assert.doesNotMatch(n.style.tooltip?.[0] || "", /Grant missing|Invalid JSON/);
     }
@@ -765,23 +769,26 @@ test("folded diagnostics retain each source, isolate vaults and prefer failures 
     host.snapshot = f.context.parseFleet(JSON.stringify(data));
     f.mod.cockpit.trains = "all";
     const compact = find(f.render(), "cockpit-train-1");
-    assert.match(holding(compact, "No wave data").style.tooltip[0], /^Invalid JSON/);
-    assert.equal(holding(compact, "Paused —").style.tooltip[0], "Unreadable directory");
+    assert.match(holding(compact, "No wave data").style.tooltip[0], /Validate.*Invalid JSON.*handover-without-grant/);
+    assert.match(holding(compact, "Paused —").style.tooltip[0], /ownership.*Unreadable directory$/);
     f.mod.selectView("delivery", f.cx);
     const row = find(f.render(), "delivery-local-wiki-0-project-0");
-    assert.match(holding(row, "—").style.tooltip[0], /^Invalid JSON/);
-    assert.equal(holding(row, "No budget data").style.tooltip[0], "Missing or oversized record");
+    assert.match(holding(row, "—").style.tooltip[0], /Validate.*Invalid JSON.*handover-without-grant/);
+    assert.match(holding(row, "No budget data").style.tooltip[0], /presence and size.*Missing or oversized record$/);
     assert.equal(f.context.deliveryReason(host.snapshot.diagnostics, wiki.vault, "foo", "held"), "Symlinked path");
     host.folded.add(wiki.vault);
     const header = find(f.render(), "delivery-local-wiki-0"), tip = header.style.tooltip[0];
     assert.ok(texts(header).includes("8 issues"));
-    for (const report of failures)
-      assert.equal(tip.split("\n").filter(line => line === report.filter(Boolean).join(" · ")).length, 1);
+    for (const [owner, field, reason] of failures) {
+      const suffix = field === "unknown" ? "refresh. · Fleet status" : field + " · " + reason;
+      assert.equal(tip.split("\n").filter(line => (!owner || line.startsWith(owner + " · ")) && line.endsWith(suffix)).length, 1);
+    }
+    assert.doesNotMatch(tip, /Future reason/);
     assert.doesNotMatch(tip, /Conflicting state|Access denied/);
     const empty = find(f.tree, "delivery-local-wiki-1");
     assert.ok(texts(empty).includes("1 issue"));
     assert.match(empty.style.tooltip[0], /Conflicting state/);
-    assert.ok(texts(f.tree).includes("/outside · vault · Access denied"));
+    assert.match(holding(f.tree, "outside · Fleet diagnostic").style.tooltip[0], /ownership.*vault · Access denied/);
   }
 });
 
@@ -810,7 +817,7 @@ test("only absent or informational severity allows a routine bus diagnostic to h
   }
 });
 
-const idleRecords = "Idle · records missing (possibly uninitialized)";
+const idleRecords = "Idle · records missing (possibly uninitialized). No action needed while idle. · records_root · ENOENT";
 
 function recordsFleet(count) {
   const data = fleetData(), [wiki] = data.wikis, [base] = wiki.projects;
@@ -825,18 +832,18 @@ function recordsFleet(count) {
   return data;
 }
 
-test("empty wiki headers preserve exact identity lines and vault failures", () => {
+test("empty wiki headers show a safe alias and vault guidance", () => {
   const f = fixture(), data = recordsFleet(0), [wiki] = data.wikis;
   f.mod.selectView("delivery", f.cx);
   f.mod.delivery.hosts.get(null).snapshot = data;
   const tip = () => find(f.render(), "delivery-local-wiki-0").style.tooltip[0];
-  assert.equal(tip(), "/vault");
+  assert.equal(tip(), "vault");
   wiki.alias = "/Vault";
-  assert.equal(tip(), "/Vault\n/vault");
+  assert.equal(tip(), "Vault");
   wiki.alias = "  ";
-  assert.equal(tip(), "/vault");
+  assert.equal(tip(), "Wiki");
   data.diagnostics.push({ vault: wiki.vault, project: null, field: "bindings", reason: "Invalid JSON at offset 9" });
-  assert.equal(tip(), "/vault\nbindings · Invalid JSON at offset 9");
+  assert.match(tip(), /^Wiki\n.*Validate.*bindings · Invalid JSON$/);
 });
 
 test("nine idle projects share one summary and cause while retaining badges and individual detail", () => {
@@ -853,13 +860,13 @@ test("nine idle projects share one summary and cause while retaining badges and 
     assert.ok(texts(header).includes("9 issues"));
     assert.ok(texts(header).includes("Intake 6+"));
     assert.equal(header.style.tooltip[0], [
-      "/vault", "9 projects · incoming 2+, pending —, held 0, pending_notes 4",
-      "9 projects (p0, p1, +7 more) · records_root · ENOENT · " + idleRecords,
+      "vault", "9 projects · incoming 2+, pending —, held 0, pending_notes 4",
+      "9 projects (p0, p1, +7 more) · " + idleRecords,
     ].join("\n"));
     if (!folded) {
       const row = find(f.tree, "delivery-local-wiki-0-project-8");
       assert.ok(kit.walk(row).some(n => n.style.tooltip?.[0] ===
-        "p8 · incoming 0, pending 0, held 0, pending_notes 0\np8 · records_root · ENOENT · " + idleRecords));
+        "p8 · incoming 0, pending 0, held 0, pending_notes 0\np8 · " + idleRecords));
     }
   }
 });
@@ -872,7 +879,7 @@ test("blank severities share a grouped cause without a trailing separator and re
     f.mod.delivery.hosts.get(null).snapshot = f.context.parseFleet(JSON.stringify(data));
     const header = find(f.render(), "delivery-local-wiki-0");
     assert.ok(texts(header).includes("4 issues"));
-    assert.equal(header.style.tooltip[0].split("\n").at(-1), "4 projects (p0, p1, +2 more) · records_root · ENOENT");
+    assert.match(header.style.tooltip[0].split("\n").at(-1), /^4 projects \(p0, p1, \+2 more\) · Expected evidence.*records_root · ENOENT$/);
   }
 });
 
@@ -882,10 +889,10 @@ test("grouping counts distinct known owners per vault, severity and classificati
   for (const d of reports.slice(3)) d.severity = "warning";
   reports.push({ ...reports[0] }, { ...reports[0], project: "P0" }, { ...reports[0], project: null });
   assert.equal(tip().split(idleRecords).length - 1, 3);
-  assert.match(tip(), /5 projects \(p3, p4, \+3 more\) · records_root · ENOENT · warning/);
+  assert.match(tip(), /5 projects \(p3, p4, \+3 more\) · Expected evidence.*records_root · ENOENT · warning/);
   delete reports[3].severity;
-  assert.match(tip(), /4 projects \(p0, p1, \+2 more\) · records_root · ENOENT · Idle/);
-  assert.match(tip(), /\nP0 · records_root · ENOENT\nrecords_root · ENOENT\n/);
+  assert.match(tip(), /4 projects \(p0, p1, \+2 more\) · Idle.*records_root · ENOENT/);
+  assert.match(tip(), /\nP0 · Expected evidence.*records_root · ENOENT\nExpected evidence.*records_root · ENOENT\n/);
   wiki.projects[3].lanes.now = 1;
   assert.equal(tip().split(idleRecords).length - 1, 3);
   reports[2].vault = "/other";
@@ -899,7 +906,7 @@ test("idle records require exact v1 evidence and numeric zero Now", () => {
     assert.equal(deliveryIssue(d), true);
     const tip = deliveryIntake(wiki, [d], [p], [d]).tooltip;
     assert.equal(tip.includes(idleRecords), expected);
-    if (expected) assert.ok(tip.endsWith("records_root · ENOENT · " + idleRecords));
+    if (expected) assert.ok(tip.endsWith(idleRecords));
   };
   for (const severity of [undefined, null, "info"]) check({ ...base, severity }, true);
   for (const severity of ["warning", "error", " INFO ", "unknown", false]) check({ ...base, severity }, false);
@@ -931,9 +938,185 @@ test("stronger records failures precede idle evidence in either order", () => {
     f.mod.delivery.hosts.get(null).snapshot = f.context.parseFleet(JSON.stringify(data));
     const header = find(f.render(), "delivery-local-wiki-0"), row = find(f.tree, "delivery-local-wiki-0-project-0");
     assert.ok(texts(header).includes("2 issues"));
-    assert.equal(holding(row, "No budget data").style.tooltip[0], failure.reason);
+    const advice = holding(row, "No budget data").style.tooltip[0];
+    assert.ok(advice.endsWith("records_root · " + reason));
+    assert.doesNotMatch(advice, /full\/path/);
     const detail = kit.walk(row).find(n => n.style.tooltip?.[0].includes("pending_notes")).style.tooltip[0];
     for (const tip of [header.style.tooltip[0], detail])
-      assert.ok(tip.endsWith("p0 · records_root · " + failure.reason + "\np0 · records_root · ENOENT · " + idleRecords));
+      assert.ok(tip.endsWith("p0 · " + advice + "\np0 · " + idleRecords));
   }
+});
+
+test("fleet guidance pairs recognized causes with manual actions and secondary codes", () => {
+  const { deliveryAdvice } = fixture().context;
+  for (const [reason, action] of [
+    ...["Wave claim binding differs", "Wave settlement has no matching claim", "Wave claim slots are not contiguous",
+      "Wave claim or settlement slot is outside the grant", "Duplicate wave claim", "Unsettled earlier wave"]
+      .map(reason => [reason, /check.*claims.*settlements.*grant/i]),
+    ...["Invalid extension history", "Missing extension ledger", "Extension ledger rollback or invalid count",
+      "Missing extension receipt", "Extension receipt mismatch", "Extension grant mismatch",
+      "Invalid extension timestamp", "Invalid feedback credit", "Daily extension cap exceeded or changed",
+      "Extension outside grant time bounds", "Extension exceeds absolute expiry or safe bounds", "Extension in the future"]
+      .map(reason => [reason, /compare.*extension ledger.*receipts.*grant/i]),
+    ...["Invalid run or dispatch entry", "Invalid ledger event sequence", "Future event", "Duplicate ledger event"]
+      .map(reason => [reason, /check.*budget ledger.*timestamps.*duplicates/i]),
+    ...["Invalid entry", "Invalid staged name", "Missing note"]
+      .map(reason => [reason, /check.*intake.*names.*note/i]),
+    ...["Expected a confined regular file", "Record identity changed before reading",
+      "Record identity changed while reading", "Duplicate JSON field"]
+      .map(reason => [reason, /verify.*regular file.*unique JSON.*retry/i]),
+    ["Missing or invalid Wave-Train grant", /regenerate.*grant\.json/],
+    ["WIKI_SYMLINK", /direct path.*root/], ["WIKI_INVALID_PATH", /direct path.*root/],
+    ["Project path mismatch", /project_path.*_meta\/local\.md/],
+    ["Unbound vault state", /verify.*VAULT_STATE/i], ["Missing intake directory", /restore.*intake directory/i],
+    ["Unsupported vault", /scripts\/wiki\.mjs/], ["Expected a directory", /select.*directory/i],
+    ["Grant not yet issued", /clock.*issue time/], ["Extension writer busy", /wait.*refresh/i],
+    ["Invalid settlement", /settlement.*claim/], ["Missing or invalid wave recap evidence", /recap\.json.*claim/],
+    ["Invalid portfolio ledger schema or identity", /ledger.*schema.*project/],
+    ["Invalid budget limits", /check.*budget limits/i],
+    ["Budget usage exceeds the supported range", /check recorded usage amounts in the budget ledger/i],
+    ...["Evidence changed", "Record changed", "Records root changed", "Train evidence changed"]
+      .map(reason => [reason, /refresh.*retry/i]),
+    ["decision-records-root-required: pin grant.decisionRecordsRoot", /Set decisionRecordsRoot.*grant\.json/],
+    ["Unsafe record permissions", /0700.*0600.*owner-only/],
+    ...["Unreadable evidence", "Unreadable directory", "EACCES"].map(r => [r, /ownership.*read access/]),
+    ...["Redirected directory", "Symlinked path", "Unsafe evidence path"].map(r => [r, /direct path.*root/]),
+    ["Redirected or missing directory", /real directory/], ["ENOENT", /restore or initialize/],
+    ["Unavailable bindings", /verify.*_meta\/local\.md/], ["Invalid grant", /regenerate.*grant\.json/],
+    ["Grant project mismatch", /another project.*regenerate/], ["Invalid JSON", /Validate/],
+    ["invalid-json", /Validate/], ["Missing or oversized record", /presence and size/],
+    ["Unknown bus target", /registered wiki projects/], ["Conflicting runner lock", /active runner.*runner\.lock/],
+    ["Wave state without grant", /reconcile.*wave state/], ["unknown-owner", /runner\.lock/],
+  ]) {
+    const advice = deliveryAdvice({ field: "train", reason });
+    assert.match(advice, action, reason);
+    assert.ok(advice.endsWith("train · " + reason), advice);
+  }
+  assert.match(deliveryAdvice({ field: "train", reason: "Invalid grant at records/grant.json" }), /Invalid grant · records\/grant\.json$/);
+  for (const suffix of [" at records/grant.json: secret", ": ../grant.json", " at grant.json\nprivate"])
+    assert.ok(deliveryAdvice({ field: "train", reason: "Invalid grant" + suffix }).endsWith("train · Invalid grant"));
+  for (const reason of ["__proto__", "constructor", "secret string"])
+    assert.match(deliveryAdvice({ field: "train", reason }), /^Fleet status.*Inspect.*refresh\. · train$/);
+});
+
+test("board and compact trains share safe guidance without leaking raw diagnostic context", () => {
+  const f = fixture(), data = fleetData("unverified"), [wiki] = data.wikis, [p] = wiki.projects;
+  wiki.projects = [p];
+  wiki.alias = wiki.vault = "/private/records/team";
+  const d = { vault: wiki.vault, project: p.project, field: "train", reason: "Unsafe record permissions", path: "records/grant.json" };
+  p.train.reason = d.reason;
+  data.diagnostics = [d, { ...d, vault: "/private/outside", project: "token=private", hint: "_meta/local.md" }];
+  const host = f.mod.delivery.hosts.get(null);
+  host.snapshot = f.context.parseFleet(JSON.stringify(data));
+  f.mod.cockpit.trains = "all";
+  const check = node => {
+    const tip = node.style.tooltip[0];
+    assert.match(tip, /0700.*0600.*Unsafe record permissions.*records\/grant\.json/);
+    assert.equal(tip.split(d.reason).length, 2);
+  };
+  const compact = find(f.render(), "cockpit-train-0");
+  check(compact);
+  check(holding(compact, "Unverified"));
+  f.mod.selectView("delivery", f.cx);
+  const header = () => find(f.render(), "delivery-local-wiki-0");
+  check(header());
+  assert.ok(texts(header()).includes("1 issue"));
+  check(holding(f.tree, "Unverified"));
+  assert.ok(kit.walk(f.tree).some(n => n.style.tooltip?.[0].includes("_meta/local.md")));
+  for (const bad of ["/private/grant.json", "C:\\private\\grant.json", "\\\\private\\grant.json",
+    "../private", "records/../grant.json", "https://private", "grant.json\nprivate", "Bearer private",
+    "ghp_private", { private: true }, ["private"], "private".repeat(100)]) {
+    const [report] = host.snapshot.diagnostics;
+    Object.assign(report, { path: bad, hint: bad, field: "train", reason: d.reason + " at /private/file" });
+    host.snapshot.wikis[0].projects[0].train.reason = "private secret";
+    host.snapshot.diagnostics[1] = { ...report, vault: "/private/outside", project: "../private", field: "private token" };
+    assert.match(header().style.tooltip[0], /0700.*0600/);
+    for (const n of kit.walk(f.tree))
+      assert.doesNotMatch([n.style.tooltip?.[0], ...n.items.filter(i => typeof i === "string")].join(" "), /private|secret|ghp_|Bearer/);
+  }
+  host.snapshot.diagnostics = [];
+  const train = host.snapshot.wikis[0].projects[0].train;
+  for (const reason of ["private secret", "runner.lock", null]) {
+    train.reason = reason;
+    assert.match(holding(f.render(), "Unverified").style.tooltip[0], /grant\.json.*runner\.lock.*refresh/);
+  }
+  train.reason = "Grant project mismatch: records/grant.json";
+  assert.match(holding(f.render(), "Unverified").style.tooltip[0], /another project.*records\/grant\.json/);
+});
+
+test("grouped advice preserves distinct safe hints with their owners", () => {
+  const { deliveryIntake } = fixture().context, { wikis: [wiki], diagnostics } = recordsFleet(4);
+  diagnostics[2].hint = "grant.json";
+  diagnostics[3].path = "runner.lock";
+  const tip = deliveryIntake(wiki, diagnostics, wiki.projects, diagnostics).tooltip;
+  assert.match(tip, /4 projects .*p2 · grant\.json.*p3 · runner\.lock/);
+});
+
+test("Unverified shows the producer grant failure before the train reason", () => {
+  const f = fixture(), data = fleetData("unverified"), [wiki] = data.wikis, [p] = wiki.projects;
+  p.train.reason = "invalid-evidence";
+  data.diagnostics = [{ vault: wiki.vault, project: p.project, field: "grant", reason: "Missing or invalid Wave-Train grant" }];
+  f.mod.delivery.hosts.get(null).snapshot = data;
+  f.mod.selectView("delivery", f.cx);
+  assert.match(holding(f.render(), "Unverified").style.tooltip[0],
+    /regenerate.*grant\.json.*grant · Missing or invalid Wave-Train grant · invalid-evidence$/);
+});
+
+test("matched display names survive headers, titles, accessibility labels and pills", () => {
+  for (const name of ["token-service", "auth-token-service", "password-manager", "sk-learn-tools", "München東京", "project-" + "a".repeat(75)]) {
+    const f = fixture(), data = fleetData(), [wiki] = data.wikis, [p] = wiki.projects;
+    wiki.alias = "/private/My Delivery Wiki";
+    p.project = name;
+    data.diagnostics = [{ vault: wiki.vault, project: name, field: "grant", reason: "Invalid grant" }];
+    f.mod.delivery.hosts.get(null).snapshot = data;
+    f.add("S");
+    Object.assign(f.terms[0], { machine: null, cwd: "/vault/projects/" + name, labels: { role: "supervisor" } });
+    assert.ok(holding(find(f.render(), "card-S"), name), name);
+    f.mod.selectView("delivery", f.cx);
+    const header = find(f.render(), "delivery-local-wiki-0"), row = find(f.tree, "delivery-local-wiki-0-project-0");
+    assert.ok(texts(header).includes("My Delivery Wiki"));
+    assert.equal(header.style.accessibility_label[0], "My Delivery Wiki");
+    assert.ok(header.style.tooltip[0].includes("\n" + name + " · "));
+    assert.ok(holding(row, name));
+    assert.equal(row.style.accessibility_label[0], name);
+  }
+});
+
+test("unmatched roots identify only safe basenames in labels and tooltips", () => {
+  const f = fixture(), data = fleetData();
+  const safe = ["team-a", "team-b", "My Delivery Wiki", "token-service-delivery-wiki", "sk-learn-tools-delivery-wiki", "東京 München"];
+  const unsafe = ["ghp_sensitive", "token=private", "sk-proj-0123456789abcdef", "sk-0123456789abcdef", "Bearer sensitive"];
+  data.diagnostics = [...safe, ...unsafe].map(name => name === "team-b" ? "C:\\private\\team-b" : "/private/" + name)
+    .map(vault => ({ vault, project: null, field: "root", reason: "Expected a directory" }));
+  f.mod.delivery.hosts.get(null).snapshot = data;
+  f.mod.selectView("delivery", f.cx);
+  f.render();
+  assert.equal(texts(f.tree).filter(text => text === "Fleet diagnostic").length, unsafe.length);
+  for (const label of [...safe.map(name => name + " · Fleet diagnostic"), "Fleet diagnostic"]) {
+    const tip = holding(f.tree, label).style.tooltip[0];
+    assert.ok(tip.startsWith(label + " · "));
+    assert.match(tip, /Select an existing directory.*root · Expected a directory$/);
+    assert.doesNotMatch(tip, /private|sensitive/);
+  }
+});
+
+test("vault directory failures identify the wiki structure to restore", () => {
+  const { deliveryAdvice } = fixture().context;
+  const reason = "Expected a directory";
+  assert.match(deliveryAdvice({ field: "vault", reason }), /Restore.*projects\/.*scripts\/.*supported wiki.*vault · Expected a directory$/);
+  assert.match(deliveryAdvice({ field: "root", reason }), /Select an existing directory.*root · Expected a directory$/);
+});
+
+test("matched vault headers show invalid directory names and filter unknown diagnostic owners", () => {
+  const f = fixture(), data = fleetData(), [{ vault }] = data.wikis;
+  data.diagnostics = [
+    { vault, field: "project", reason: "invalid-name", project: "Foo Bar" },
+    ...["token=private", "../private", "ghp_sensitive", "Foo Bar"].map(project => ({ vault, field: "train", reason: "Invalid grant", project })),
+  ];
+  f.mod.delivery.hosts.get(null).snapshot = data;
+  f.mod.selectView("delivery", f.cx);
+  const tip = find(f.render(), "delivery-local-wiki-0").style.tooltip[0];
+  assert.match(tip, /Foo Bar · .*project · invalid-name/);
+  assert.equal(tip.split("Foo Bar").length, 2);
+  assert.doesNotMatch(tip, /private|sensitive/);
 });
