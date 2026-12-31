@@ -6,7 +6,7 @@ import { stop } from "./focus.js";
 import { deliveryVisible, intakeFields, laneFields, missingCli } from "./delivery-client.js";
 import { openSettings, saveDelivery } from "./delivery-settings.js";
 import { compactTrain, deliveryCell, drawDeliveryTrain } from "./delivery-train-view.js";
-import { deliveryFocus, deliveryIntake, deliveryIssue, deliveryOrder, deliveryAdvice, deliveryExplanation, deliveryLabel, trainContext, supervisorTarget, wikiName } from "./delivery-model.js";
+import { deliveryFocus, deliveryIntake, deliveryIssue, deliveryOrder, deliveryAdvice, deliveryExplanation, deliveryLabel, trainContext, unmatchedLabel, supervisorTarget, wikiName } from "./delivery-model.js";
 
 function deliveryIcon(name) {
   return svg("mods/delivery-radar/icons/" + name + ".svg").size(12).flex_none();
@@ -138,8 +138,10 @@ export function deliveryBoard(view, model, t, now) {
     }
     if (!snapshot) continue;
     for (const d of snapshot.diagnostics) {
-      if (!snapshot.wikis.some(w => w.vault === d.vault))
-        message([d.project && deliveryLabel(d.project), "Fleet diagnostic"].filter(Boolean).join(" · "), deliveryAdvice(d));
+      if (!snapshot.wikis.some(w => w.vault === d.vault)) {
+        const label = unmatchedLabel(d);
+        message(label, label + " · " + deliveryAdvice(d));
+      }
     }
     snapshot.wikis.forEach((wiki, i) => drawWiki(view, panel, model, state, wiki, id + "-wiki-" + i, t, now, visible));
   }

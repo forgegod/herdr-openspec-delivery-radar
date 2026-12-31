@@ -56,7 +56,8 @@ const trainAdvice = "Train status is unverified. Check grant.json and runner.loc
 const fleetAdvice = new Map([
   ["Unsafe record permissions", "Private records or handovers allow too much access. Restrict directories to 0700 and files to 0600 for owner-only access."],
   ...["Unreadable evidence", "Unreadable directory", "EACCES", "Denied", "Access denied"].map(code => [code, readAdvice]),
-  ...["Redirected directory", "Symlinked path", "Unsafe evidence path", "Linked entry", "Invalid state path"].map(code => [code, pathAdvice]),
+  ...["Redirected directory", "Symlinked path", "Unsafe evidence path", "Linked entry", "Invalid state path",
+    "WIKI_SYMLINK", "WIKI_INVALID_PATH"].map(code => [code, pathAdvice]),
   ["Redirected or missing directory", "Directory missing or redirected. Verify a real directory exists under the expected root."],
   ["ENOENT", "Expected evidence is missing. Check the location and restore or initialize the record if needed."],
   ["No records", "Records are unavailable. Verify the records directory."],
@@ -64,12 +65,28 @@ const fleetAdvice = new Map([
   ["Unavailable bindings", "Checkout binding unavailable. Add or verify the checkout binding in _meta/local.md."],
   ["Duplicate project binding", "Multiple checkout bindings found. Keep one binding for this project in _meta/local.md."],
   ["Invalid grant", "The grant is invalid. " + grantAdvice],
-  ["Grant missing or invalid", "The grant is missing or invalid. " + grantAdvice],
+  ...["Grant missing or invalid", "Missing or invalid Wave-Train grant"]
+    .map(code => [code, "The grant is missing or invalid. " + grantAdvice]),
+  ["Grant not yet issued", "The grant starts in the future. Check the system clock and wait until the issue time."],
+  ["decision-records-root-required: pin grant.decisionRecordsRoot",
+    "The decision records location is missing. Set decisionRecordsRoot in grant.json to the approved absolute directory."],
+  ["Extension writer busy", "A grant extension is in progress. Wait for the writer to finish and refresh."],
+  ["Invalid settlement", "Wave settlement failed verification. Compare the settlement with the matching claim and grant."],
+  ["Missing or invalid wave recap evidence", "Wave recap unavailable or invalid. Check recap.json against the wave claim and settlement."],
+  ["Invalid portfolio ledger schema or identity", "Budget ledger verification failed. Check the ledger schema and project identity."],
+  ["Invalid budget limits", "Budget configuration is invalid. Check the budget limits against the supported ranges."],
+  ...["Evidence changed", "Record changed", "Records root changed", "Train evidence changed"]
+    .map(code => [code, "Evidence changed during the check. Refresh after writes finish and retry if needed."]),
   ["Unknown grant", "Grant status is unknown. " + grantAdvice],
   ["Grant project mismatch", "The grant targets another project. " + grantAdvice],
   ["Grant project mismatch or unknown controls", "Check the grant target and supported controls. " + grantAdvice],
   ["Invalid JSON", jsonAdvice], ["invalid-json", jsonAdvice],
   ["Missing or oversized record", "Check record presence and size. Regenerate the record if necessary."],
+  ["Project path mismatch", "Checkout binding points to the wrong project. Correct project_path in _meta/local.md."],
+  ["Unbound vault state", "The state directory is unbound. Verify VAULT_STATE and its binding to this wiki."],
+  ["Missing intake directory", "Intake is unavailable. Restore the intake directory for the configured bus target."],
+  ["Unsupported vault", "This folder is not a supported wiki. Select a vault containing scripts/wiki.mjs."],
+  ["Expected a directory", "The configured location is not a folder. Select an existing directory."],
   ["Unknown bus target", "Routing destination unknown. Check the bus target against registered wiki projects."],
   ["Other bus target", "The bus routes to another project. Verify the destination if unexpected."],
   ["Conflicting runner lock", lockAdvice], ["Unverified lock owner", lockAdvice], ["unknown-owner", lockAdvice],
@@ -83,13 +100,26 @@ const fleetAdvice = new Map([
   ["handover-without-grant", "Interactive handover without a grant. No action needed for interactive delivery."],
 ]);
 const trainCodes = new Set(["runner.lock", "no-grant", "open-claim", "expired", "exhausted", "unspent-grant"]);
-const evidenceFields = new Set([...intakeFields, ...laneFields, "bus", "bindings", "vault", "project",
+const evidenceFields = new Set([...intakeFields, ...laneFields, "bus", "bindings", "vault", "root", "project",
   "train", "records_root", "grant", "runner.lock", "budget", "paused"]);
 
+// Matched identities come from the wiki registry. Free-form diagnostic owners
+// and unmatched root names need stricter checks before they can be displayed.
 export function deliveryLabel(value, fallback = "Project") {
+  return typeof value === "string" && value.trim() && value.length <= 255
+    && !/[\\/\p{Cc}\u2028\u2029]/u.test(value) ? value : fallback;
+}
+
+function diagnosticLabel(value, fallback = "Project") {
   return typeof value === "string" && /^[a-z\d][a-z\d._-]{0,63}$/i.test(value)
     && !/(?:^|[-_.])(?:token|secret|password|bearer|gh[pousr]|github_pat|sk|xox[baprs])[-_.]|[a-z\d]{24}/i.test(value)
     ? value : fallback;
+}
+
+export function unmatchedLabel(d) {
+  const basename = d.vault.split(/[\\/]/).filter(Boolean).pop();
+  const identity = d.project == null ? diagnosticLabel(basename, "") : diagnosticLabel(d.project);
+  return [identity, "Fleet diagnostic"].filter(Boolean).join(" · ");
 }
 
 function recordHint(value) {
@@ -98,7 +128,7 @@ function recordHint(value) {
 
 function evidenceContext(d) {
   // Match a known prefix independently, but accept detail only as a whole identifier.
-  const parts = d.reason.split(/ at |: /);
+  const parts = fleetAdvice.has(d.reason) ? [d.reason] : d.reason.split(/ at |: /);
   const code = fleetAdvice.has(parts[0]) ? parts[0] : null;
   const inline = code && parts.length === 2 ? parts[1] : null;
   const hints = new Set([d.path, d.hint, d.detail, inline].filter(recordHint));
@@ -146,7 +176,7 @@ function evidenceLines(evidence, owners) {
   for (const d of evidence) {
     const owner = owners.get(d.project);
     if (!owner) {
-      failures.push([d.project && deliveryLabel(d.project), deliveryAdvice(d)].filter(Boolean).join(" · "));
+      failures.push([d.project && diagnosticLabel(d.project), deliveryAdvice(d)].filter(Boolean).join(" · "));
       continue;
     }
     const missing = idleRecordsMissing(d, owner);

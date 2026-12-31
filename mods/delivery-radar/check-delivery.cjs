@@ -788,7 +788,7 @@ test("folded diagnostics retain each source, isolate vaults and prefer failures 
     const empty = find(f.tree, "delivery-local-wiki-1");
     assert.ok(texts(empty).includes("1 issue"));
     assert.match(empty.style.tooltip[0], /Conflicting state/);
-    assert.match(holding(f.tree, "Fleet diagnostic").style.tooltip[0], /ownership.*vault · Access denied/);
+    assert.match(holding(f.tree, "outside · Fleet diagnostic").style.tooltip[0], /ownership.*vault · Access denied/);
   }
 });
 
@@ -950,6 +950,18 @@ test("stronger records failures precede idle evidence in either order", () => {
 test("fleet guidance pairs recognized causes with manual actions and secondary codes", () => {
   const { deliveryAdvice } = fixture().context;
   for (const [reason, action] of [
+    ["Missing or invalid Wave-Train grant", /regenerate.*grant\.json/],
+    ["WIKI_SYMLINK", /direct path.*root/], ["WIKI_INVALID_PATH", /direct path.*root/],
+    ["Project path mismatch", /project_path.*_meta\/local\.md/],
+    ["Unbound vault state", /verify.*VAULT_STATE/i], ["Missing intake directory", /restore.*intake directory/i],
+    ["Unsupported vault", /scripts\/wiki\.mjs/], ["Expected a directory", /select.*directory/i],
+    ["Grant not yet issued", /clock.*issue time/], ["Extension writer busy", /wait.*refresh/i],
+    ["Invalid settlement", /settlement.*claim/], ["Missing or invalid wave recap evidence", /recap\.json.*claim/],
+    ["Invalid portfolio ledger schema or identity", /ledger.*schema.*project/],
+    ["Invalid budget limits", /check.*budget limits/i],
+    ...["Evidence changed", "Record changed", "Records root changed", "Train evidence changed"]
+      .map(reason => [reason, /refresh.*retry/i]),
+    ["decision-records-root-required: pin grant.decisionRecordsRoot", /Set decisionRecordsRoot.*grant\.json/],
     ["Unsafe record permissions", /0700.*0600.*owner-only/],
     ...["Unreadable evidence", "Unreadable directory", "EACCES"].map(r => [r, /ownership.*read access/]),
     ...["Redirected directory", "Symlinked path", "Unsafe evidence path"].map(r => [r, /direct path.*root/]),
@@ -1022,4 +1034,49 @@ test("grouped advice preserves distinct safe hints with their owners", () => {
   diagnostics[3].path = "runner.lock";
   const tip = deliveryIntake(wiki, diagnostics, wiki.projects, diagnostics).tooltip;
   assert.match(tip, /4 projects .*p2 · grant\.json.*p3 · runner\.lock/);
+});
+
+test("Unverified shows the producer grant failure before the train reason", () => {
+  const f = fixture(), data = fleetData("unverified"), [wiki] = data.wikis, [p] = wiki.projects;
+  p.train.reason = "invalid-evidence";
+  data.diagnostics = [{ vault: wiki.vault, project: p.project, field: "grant", reason: "Missing or invalid Wave-Train grant" }];
+  f.mod.delivery.hosts.get(null).snapshot = data;
+  f.mod.selectView("delivery", f.cx);
+  assert.match(holding(f.render(), "Unverified").style.tooltip[0],
+    /regenerate.*grant\.json.*grant · Missing or invalid Wave-Train grant · invalid-evidence$/);
+});
+
+test("matched display names survive headers, titles, accessibility labels and pills", () => {
+  for (const name of ["token-service", "auth-token-service", "password-manager", "sk-learn-tools", "München東京", "project-" + "a".repeat(75)]) {
+    const f = fixture(), data = fleetData(), [wiki] = data.wikis, [p] = wiki.projects;
+    wiki.alias = "/private/My Delivery Wiki";
+    p.project = name;
+    data.diagnostics = [{ vault: wiki.vault, project: name, field: "grant", reason: "Invalid grant" }];
+    f.mod.delivery.hosts.get(null).snapshot = data;
+    f.add("S");
+    Object.assign(f.terms[0], { machine: null, cwd: "/vault/projects/" + name, labels: { role: "supervisor" } });
+    assert.ok(holding(find(f.render(), "card-S"), name), name);
+    f.mod.selectView("delivery", f.cx);
+    const header = find(f.render(), "delivery-local-wiki-0"), row = find(f.tree, "delivery-local-wiki-0-project-0");
+    assert.ok(texts(header).includes("My Delivery Wiki"));
+    assert.equal(header.style.accessibility_label[0], "My Delivery Wiki");
+    assert.ok(header.style.tooltip[0].includes("\n" + name + " · "));
+    assert.ok(holding(row, name));
+    assert.equal(row.style.accessibility_label[0], name);
+  }
+});
+
+test("unmatched roots identify only safe basenames in labels and tooltips", () => {
+  const f = fixture(), data = fleetData();
+  data.diagnostics = ["/private/team-a", "C:\\private\\team-b", "/private/ghp_sensitive"]
+    .map(vault => ({ vault, project: null, field: "root", reason: "Expected a directory" }));
+  f.mod.delivery.hosts.get(null).snapshot = data;
+  f.mod.selectView("delivery", f.cx);
+  f.render();
+  for (const label of ["team-a · Fleet diagnostic", "team-b · Fleet diagnostic", "Fleet diagnostic"]) {
+    const tip = holding(f.tree, label).style.tooltip[0];
+    assert.ok(tip.startsWith(label + " · "));
+    assert.match(tip, /root · Expected a directory$/);
+    assert.doesNotMatch(tip, /private|sensitive/);
+  }
 });
