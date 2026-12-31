@@ -950,6 +950,19 @@ test("stronger records failures precede idle evidence in either order", () => {
 test("fleet guidance pairs recognized causes with manual actions and secondary codes", () => {
   const { deliveryAdvice } = fixture().context;
   for (const [reason, action] of [
+    ...["Wave claim binding differs", "Wave settlement has no matching claim", "Wave claim slots are not contiguous",
+      "Wave claim or settlement slot is outside the grant", "Duplicate wave claim", "Unsettled earlier wave"]
+      .map(reason => [reason, /check.*claims.*settlements.*grant/i]),
+    ...["Invalid extension history", "Missing extension ledger", "Extension ledger rollback or invalid count",
+      "Missing extension receipt", "Extension receipt mismatch", "Extension grant mismatch"]
+      .map(reason => [reason, /compare.*extension ledger.*receipts.*grant/i]),
+    ...["Invalid run or dispatch entry", "Invalid ledger event sequence", "Future event", "Duplicate ledger event"]
+      .map(reason => [reason, /check.*budget ledger.*timestamps.*duplicates/i]),
+    ...["Invalid entry", "Invalid staged name", "Missing note"]
+      .map(reason => [reason, /check.*intake.*names.*note/i]),
+    ...["Expected a confined regular file", "Record identity changed before reading",
+      "Record identity changed while reading", "Duplicate JSON field"]
+      .map(reason => [reason, /verify.*regular file.*unique JSON.*retry/i]),
     ["Missing or invalid Wave-Train grant", /regenerate.*grant\.json/],
     ["WIKI_SYMLINK", /direct path.*root/], ["WIKI_INVALID_PATH", /direct path.*root/],
     ["Project path mismatch", /project_path.*_meta\/local\.md/],
@@ -1068,15 +1081,39 @@ test("matched display names survive headers, titles, accessibility labels and pi
 
 test("unmatched roots identify only safe basenames in labels and tooltips", () => {
   const f = fixture(), data = fleetData();
-  data.diagnostics = ["/private/team-a", "C:\\private\\team-b", "/private/ghp_sensitive"]
+  const safe = ["team-a", "team-b", "My Delivery Wiki", "token-service-delivery-wiki", "sk-learn-tools-delivery-wiki", "東京 München"];
+  const unsafe = ["ghp_sensitive", "token=private", "sk-proj-0123456789abcdef", "sk-0123456789abcdef", "Bearer sensitive"];
+  data.diagnostics = [...safe, ...unsafe].map(name => name === "team-b" ? "C:\\private\\team-b" : "/private/" + name)
     .map(vault => ({ vault, project: null, field: "root", reason: "Expected a directory" }));
   f.mod.delivery.hosts.get(null).snapshot = data;
   f.mod.selectView("delivery", f.cx);
   f.render();
-  for (const label of ["team-a · Fleet diagnostic", "team-b · Fleet diagnostic", "Fleet diagnostic"]) {
+  assert.equal(texts(f.tree).filter(text => text === "Fleet diagnostic").length, unsafe.length);
+  for (const label of [...safe.map(name => name + " · Fleet diagnostic"), "Fleet diagnostic"]) {
     const tip = holding(f.tree, label).style.tooltip[0];
     assert.ok(tip.startsWith(label + " · "));
-    assert.match(tip, /root · Expected a directory$/);
+    assert.match(tip, /Select an existing directory.*root · Expected a directory$/);
     assert.doesNotMatch(tip, /private|sensitive/);
   }
+});
+
+test("vault directory failures identify the wiki structure to restore", () => {
+  const { deliveryAdvice } = fixture().context;
+  const reason = "Expected a directory";
+  assert.match(deliveryAdvice({ field: "vault", reason }), /Restore.*projects\/.*scripts\/.*supported wiki.*vault · Expected a directory$/);
+  assert.match(deliveryAdvice({ field: "root", reason }), /Select an existing directory.*root · Expected a directory$/);
+});
+
+test("matched vault headers show invalid directory names and filter unknown diagnostic owners", () => {
+  const f = fixture(), data = fleetData(), [{ vault }] = data.wikis;
+  data.diagnostics = [
+    { vault, field: "project", reason: "invalid-name", project: "Foo Bar" },
+    ...["token=private", "../private", "ghp_sensitive", "Foo Bar"].map(project => ({ vault, field: "train", reason: "Invalid grant", project })),
+  ];
+  f.mod.delivery.hosts.get(null).snapshot = data;
+  f.mod.selectView("delivery", f.cx);
+  const tip = find(f.render(), "delivery-local-wiki-0").style.tooltip[0];
+  assert.match(tip, /Foo Bar · .*project · invalid-name/);
+  assert.equal(tip.split("Foo Bar").length, 2);
+  assert.doesNotMatch(tip, /private|sensitive/);
 });

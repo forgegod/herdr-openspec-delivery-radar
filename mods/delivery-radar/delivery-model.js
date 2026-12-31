@@ -71,6 +71,19 @@ const fleetAdvice = new Map([
   ["decision-records-root-required: pin grant.decisionRecordsRoot",
     "The decision records location is missing. Set decisionRecordsRoot in grant.json to the approved absolute directory."],
   ["Extension writer busy", "A grant extension is in progress. Wait for the writer to finish and refresh."],
+  ...["Wave claim binding differs", "Wave settlement has no matching claim", "Wave claim slots are not contiguous",
+    "Wave claim or settlement slot is outside the grant", "Duplicate wave claim", "Unsettled earlier wave"]
+    .map(code => [code, "Wave history is inconsistent. Check claims and settlements in order against the grant’s wave limits."]),
+  ...["Invalid extension history", "Missing extension ledger", "Extension ledger rollback or invalid count",
+    "Missing extension receipt", "Extension receipt mismatch", "Extension grant mismatch"]
+    .map(code => [code, "Extension history is incomplete or inconsistent. Compare the extension ledger and receipts with the current grant."]),
+  ...["Invalid run or dispatch entry", "Invalid ledger event sequence", "Future event", "Duplicate ledger event"]
+    .map(code => [code, "Budget events failed validation. Check budget ledger entries for incorrect timestamps, ordering and duplicates."]),
+  ...["Invalid entry", "Invalid staged name", "Missing note"]
+    .map(code => [code, "Intake entry is incomplete or invalid. Check intake file names and restore any missing note."]),
+  ...["Expected a confined regular file", "Record identity changed before reading",
+    "Record identity changed while reading", "Duplicate JSON field"]
+    .map(code => [code, "Record read failed. Verify a stable regular file inside the records root with unique JSON keys, then retry."]),
   ["Invalid settlement", "Wave settlement failed verification. Compare the settlement with the matching claim and grant."],
   ["Missing or invalid wave recap evidence", "Wave recap unavailable or invalid. Check recap.json against the wave claim and settlement."],
   ["Invalid portfolio ledger schema or identity", "Budget ledger verification failed. Check the ledger schema and project identity."],
@@ -116,9 +129,15 @@ function diagnosticLabel(value, fallback = "Project") {
     ? value : fallback;
 }
 
+function diagnosticBasename(value) {
+  const name = value.split(/[\\/]/).filter(Boolean).pop();
+  if (!name || name.length > 255 || !/^[\p{L}\p{N}][\p{L}\p{M}\p{N} ._-]*$/u.test(name)) return "";
+  const credential = /(?:^|[ ._-])(?:gh[pousr]_|github_pat_|xox[baprs]-|bearer +|sk-(?:proj-|svcacct-|[a-z\d_]{16,}))/i;
+  return credential.test(name) || /[a-z\d]{24}/i.test(name) ? "" : name;
+}
+
 export function unmatchedLabel(d) {
-  const basename = d.vault.split(/[\\/]/).filter(Boolean).pop();
-  const identity = d.project == null ? diagnosticLabel(basename, "") : diagnosticLabel(d.project);
+  const identity = d.project == null ? diagnosticBasename(d.vault) : diagnosticLabel(d.project);
   return [identity, "Fleet diagnostic"].filter(Boolean).join(" · ");
 }
 
@@ -139,6 +158,8 @@ function evidenceText(d, code, missing) {
   const field = evidenceFields.has(d.field) ? d.field : "Fleet status";
   let action = fleetAdvice.get(code) || "Fleet status could not verify this check. Inspect local project evidence and refresh.";
   if (missing) action = "Idle · records missing (possibly uninitialized). No action needed while idle.";
+  if (code === "Expected a directory" && field === "vault")
+    action = "The wiki directory structure is incomplete. Restore the projects/ and scripts/ directories or select a supported wiki.";
   if (code === "invalid-evidence" && field === "train") action = trainAdvice;
   if (code === "handover-without-grant" && deliveryIssue(d))
     action = "Handover flagged without a grant. Verify the delivery mode and check grant.json if a train was expected.";
@@ -176,7 +197,8 @@ function evidenceLines(evidence, owners) {
   for (const d of evidence) {
     const owner = owners.get(d.project);
     if (!owner) {
-      failures.push([d.project && diagnosticLabel(d.project), deliveryAdvice(d)].filter(Boolean).join(" · "));
+      const label = d.field === "project" && d.reason === "invalid-name" ? deliveryLabel : diagnosticLabel;
+      failures.push([d.project && label(d.project), deliveryAdvice(d)].filter(Boolean).join(" · "));
       continue;
     }
     const missing = idleRecordsMissing(d, owner);
