@@ -431,10 +431,13 @@ export function projectInlineNotes(wiki, p, diagnostics = [], skipGroupedIdle = 
   if (state === "unverified" && !hasOwnTrainAlert) {
     if (reason === "handover-without-grant" && (!selectedTrain || !actionableIssue(selectedTrain, p))) {
       noteSet.add(deliveryAdvice({ field: "train", reason }));
+    } else if (selectedTrain && idleRecordsMissing(selectedTrain, p)) {
+      const ctx = trainContext(reason, true);
+      if (ctx) alertSet.add(ctx);
     } else {
       alertSet.add(deliveryExplanation(diagnostics, wiki.vault, p, "train"));
     }
-  } else if ((state === "crashed" || state === "held") && !hasOwnTrainAlert) {
+  } else if (state === "crashed" || state === "held") {
     const ctx = trainContext(reason, false);
     if (ctx) alertSet.add(ctx);
   } else if (state === "ended") {

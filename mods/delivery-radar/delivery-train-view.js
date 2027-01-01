@@ -96,7 +96,7 @@ function quietBudget(budget, t) {
   if (!budget.paused && !alert) {
     const text = ["Spend", ...windows].join(" · ");
     const tip = uncapped ? text + " · A run cap can still apply." : text;
-    return div().text_size(11).line_height("15px").text_color(t.dim ?? t.muted).tooltip(tip).child(text);
+    return div().min_w(0).truncate().text_size(11).line_height("15px").text_color(t.dim ?? t.muted).tooltip(tip).child(text);
   }
   const paused = budget.paused || alert?.level === "paused";
   const color = paused ? t.ansi1 : t.blocked;
@@ -104,7 +104,7 @@ function quietBudget(budget, t) {
     ? ["Budget paused", alert ? signalText(alert) : windows.join(" · ")].filter(Boolean).join(" · ")
     : "Spend warning · " + signalText(alert);
   const tip = [text, ...windows, ...allSignals].filter((v, i, a) => v && a.indexOf(v) === i).join("\n");
-  return div().text_size(11).line_height("15px").text_color(color).tooltip(tip).child(text);
+  return div().min_w(0).truncate().text_size(11).line_height("15px").text_color(color).tooltip(tip).child(text);
 }
 
 export function compactTrain(row, project, reason, now, t, { issue = null, intake = { label: "0", tooltip: "" }, ps } = {}) {
@@ -170,11 +170,6 @@ function trainGauge(id, value, cap, color, t, h = 3) {
   const ratio = value == null || !(cap > 0) ? 0 : Math.max(0, Math.min(1, value / cap));
   return div().h(h).rounded(2).bg(t.selected).child(div().id(id).h(h).rounded(2)
     .w(`${ratio * 100}%`).bg(color).transition("width", MOTION));
-}
-
-export function deliveryCell(label, value, tip, color, t) {
-  return v_flex().flex_1().min_w(0).child(trainText(label, t.muted).text_size(11))
-    .child(trainText(String(value ?? "—"), color, tip).font_medium());
 }
 
 function drawBriefPipeline(id, project, intake, reason, t) {
@@ -265,7 +260,7 @@ export function drawDeliveryTrain(row, id, project, reason, now, t, {
     const unknown = reason("train");
     const hasCounts = train?.wave != null || left != null || max != null;
     const remaining = left == null && max == null ? null
-      : (left == null ? max + " max" : left + (max == null ? "" : " of " + max)) + " left";
+      : left == null ? max + " max" : left + (max == null ? "" : " of " + max) + " left";
     const remTip = left == null || max == null ? unknown
       : warn ? (left + " of " + max) + " · Less than 20% of waves remain" : (left + " of " + max);
     const timeText = train?.deadline_ms != null ? clock.text + " left" : "No wall limit";

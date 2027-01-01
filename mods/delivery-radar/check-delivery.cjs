@@ -1257,6 +1257,30 @@ test("owner-aware actionableIssue, deliveryAlerts, wikiInlineNotes, projectInlin
 
   const crashedP = { ...wiki3.projects[0], train: { ...wiki3.projects[0].train, state: "crashed", reason: "open-claim" } };
   assert.deepEqual(kit.plain(compactTrainIssue(wiki3, crashedP, [])), { text: "open-claim", crashed: true });
+  const crashedWithDiag = projectInlineNotes(wiki3, crashedP, [
+    { vault: wiki3.vault, project: "p0", field: "records_root", reason: "Unsafe record permissions" },
+  ]);
+  assert.equal(crashedWithDiag.alerts.length, 2);
+  assert.match(crashedWithDiag.alerts[0], /0700.*0600.*Unsafe record permissions/);
+  assert.equal(crashedWithDiag.alerts[1], "open-claim");
+
+  for (const unverifiedReason of [null, "no-grant"]) {
+    const unverifiedIdleP = {
+      ...wiki3.projects[0],
+      lanes: { ...wiki3.projects[0].lanes, now: 0 },
+      train: { ...wiki3.projects[0].train, state: "unverified", reason: unverifiedReason },
+    };
+    const idleDiag = [{ vault: wiki3.vault, project: "p0", field: "records_root", reason: "ENOENT" }];
+    const unverifiedIdle = projectInlineNotes(wiki3, unverifiedIdleP, idleDiag, false);
+    assert.equal(unverifiedIdle.alerts.length, 1);
+    assert.match(unverifiedIdle.alerts[0], /^Train status is unverified\./);
+    assert.doesNotMatch(unverifiedIdle.alerts[0], /^Idle · records missing/);
+    assert.equal(unverifiedIdle.notes.length, 1);
+    assert.match(unverifiedIdle.notes[0], /^Idle · records missing/);
+    const unverifiedGrouped = projectInlineNotes(wiki3, unverifiedIdleP, idleDiag, true);
+    assert.equal(unverifiedGrouped.alerts.length, 1);
+    assert.deepEqual(kit.plain(unverifiedGrouped.notes), []);
+  }
 
   const handoverP = { ...wiki3.projects[0], train: { ...wiki3.projects[0].train, state: "unverified", reason: "handover-without-grant" } };
   const handoverNotes = projectInlineNotes(wiki3, handoverP, []);
@@ -1324,8 +1348,12 @@ test("Delivery cards enforce Brief-First hierarchy, crashed border, inline Super
   f.render();
 
   // Flat board gap(6), zero pt/pb, trailing h(8), mt(4) on second wiki only
+  assert.equal(f.context.deliveryCell, undefined);
   const board = find(f.tree, "delivery-board");
   assert.deepEqual(board.style.gap, [6]);
+  assert.equal(board.style.pt, undefined);
+  assert.equal(board.style.pb, undefined);
+  assert.deepEqual(board.items.at(-1).style.h, [8]);
   assert.equal(find(board, "delivery-local-wiki-0").style.mt, undefined);
   assert.deepEqual(find(board, "delivery-local-wiki-1").style.mt, [4]);
 
@@ -1346,6 +1374,29 @@ test("Delivery cards enforce Brief-First hierarchy, crashed border, inline Super
   const idxSpend = atlasStrings.indexOf("Spend · Day $1.40 · Week $4.25 / $25.00");
   const idxSup = atlasStrings.indexOf("Focus Supervisor");
   assert.ok(idxTitle > 0 && idxAlert > idxTitle && idxBriefs > idxAlert && idxWave > idxBriefs && idxSpend > idxWave && idxSup > idxSpend);
+  const healthySpendEl = holding(atlasCard, "Spend · Day $1.40 · Week $4.25 / $25.00");
+  assert.deepEqual(healthySpendEl.style.min_w, [0]);
+  assert.deepEqual(healthySpendEl.style.truncate, []);
+
+  // quietBudget warning/paused branch also truncates on one line, and null waves_remaining with max_waves=10 renders "10 max" (not "10 max left")
+  const atlasRef = local.snapshot.wikis[0].projects[0];
+  const savedTrain = { ...atlasRef.train }, savedBudget = atlasRef.budget;
+  atlasRef.train = { ...savedTrain, waves_remaining: null, max_waves: 10 };
+  atlasRef.budget = {
+    ...savedBudget,
+    signals: [{ window: "weekly", metric: "usd", level: "warning", used: 21.5, cap: 25, percentage: 86 }],
+  };
+  f.render();
+  const maxOnlyAtlas = find(f.tree, "delivery-local-wiki-0-project-0");
+  assert.ok(texts(maxOnlyAtlas).includes("10 max"));
+  assert.ok(!texts(maxOnlyAtlas).includes("10 max left"));
+  const warnSpendText = "Spend warning · weekly usd warning $21.50 / $25.00 86%";
+  const warnSpendEl = holding(maxOnlyAtlas, warnSpendText);
+  assert.deepEqual(warnSpendEl.style.min_w, [0]);
+  assert.deepEqual(warnSpendEl.style.truncate, []);
+  atlasRef.train = savedTrain;
+  atlasRef.budget = savedBudget;
+  f.render();
 
   // Proportional pipeline segments (2, 3, 5; parked=0 omitted)
   const pipeline = find(atlasCard, "delivery-local-wiki-0-project-0-pipeline");
