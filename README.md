@@ -4,7 +4,7 @@ English · [中文](README.zh-CN.md)
 
 Open **Overview** in the Herdr App sidebar to see which agents need a reply. **Needs you** comes first, followed by **Trains** and your agent groups. Search for an agent and press Enter to open it. Settle finished work to put it away until new work arrives.
 
-![Delivery Radar showing a blocked agent, running train and Working shelf](preview.png)
+![Delivery Radar showing Overview and Delivery side by side with Brief-First project cards and inline diagnostics](preview.png)
 
 This fork of [JinJieBeWater/herdr-t3-inbox](https://github.com/JinJieBeWater/herdr-t3-inbox) uses [Apache-2.0](LICENSE). [T3 Code](https://github.com/pingdotgg/t3code) inspired the Settle workflow. See [NOTICE](NOTICE) for changes.
 
@@ -12,7 +12,7 @@ This fork of [JinJieBeWater/herdr-t3-inbox](https://github.com/JinJieBeWater/her
 
 Install `delivery-wiki` on the target machine. Open **Settings**, add a folder under **Search path** and adjust **Search filter** and **Search depth**. Use **CLI tool** if the executable is outside the command search path. Choose **Save and refresh**.
 
-Expand a wiki in **Delivery** to see **Wave**, **Waves left**, **Time left**, **Day** and **Week** budgets and the **Intake** backlog. The sidebar uses the read-only `delivery-wiki fleet-status --json` command. It never writes to the wikis or controls a train.
+Expand a wiki in **Delivery** to see bordered, monogrammed project cards led by **Briefs** (**Now**, **Next**, **Later** and **Parked** tiles, a proportional pipeline bar and smart **Intake** chips), followed by a compact **Wave** line when active and a single quiet **Spend** line when budget data exists. Host errors, actionable diagnostics and disabled **Focus Supervisor** reasons appear inline without hover, while **Overview** shows `⚠` issue counts on **Delivery** and **Trains** plus compact brief progress on each train card. The sidebar uses the read-only `delivery-wiki fleet-status --json` command. It never writes to the wikis or controls a train.
 
 ## Folded sidebar and command palette
 
