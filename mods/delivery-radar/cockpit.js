@@ -4,6 +4,7 @@ import { button, radiusOf } from "./button.js";
 import { glow, tip } from "./tip.js";
 import { stop } from "./focus.js";
 import { intakeFields } from "./delivery-client.js";
+import { deliveryAlerts } from "./delivery-model.js";
 import { openSettings } from "./delivery-settings.js";
 
 const showStrip = view => !(view.height < 240);
@@ -29,13 +30,24 @@ export function cockpitFrame(view, tree, model, t) {
   const busy = configured.some(s => s.busy);
   const refresh = busy ? "Checking for wikis…" : configured.length ? "Refresh" : "Choose folders in Settings first";
   const setup = cx => openSettings(view, null, cx);
+  const { issues, hostError } = deliveryAlerts(configured);
+  const alertColor = hostError ? (t.ansi1 ?? t.blocked) : t.blocked;
   const tabs = h_flex().role("tab_list").gap(4);
   for (const label of ["Overview", "Delivery"]) {
     const name = label.toLowerCase(), id = "cockpit-" + name, selected = view.cockpit.view === name;
-    tabs.child(stop(view, t, id, h_flex().id(id).role("tab").aria_selected(selected).accessibility_label(label)
-      .h(24).px(10).rounded(6).items_center().text_size(12).font_medium().cursor_pointer()
+    const showAlert = name === "delivery" && issues > 0;
+    const tabLabel = showAlert
+      ? "Delivery · " + issues + (issues === 1 ? " issue" : " issues")
+      : label;
+    tabs.child(stop(view, t, id, h_flex().id(id).role("tab").aria_selected(selected).accessibility_label(tabLabel)
+      .h(24).px(10).gap(5).rounded(6).items_center().text_size(12).font_medium().cursor_pointer()
       .text_color(selected ? t.foreground : t.dim).hover(h => h.bg(t.hover))
-      .when(selected, el => el.bg(t.selected)).child(label).on_click((_, cx) => view.selectView(name, cx))));
+      .when(selected, el => el.bg(t.selected))
+      .child(label)
+      .when(showAlert, el => el.child(h_flex().items_center().gap(3).text_size(11).font_semibold().text_color(alertColor)
+        .child(svg("mods/delivery-radar/icons/triangle-alert.svg").size(11).flex_none().text_color(alertColor))
+        .child(String(issues))))
+      .on_click((_, cx) => view.selectView(name, cx))));
   }
   const tool = (id, icon, label, act, disabled = false) => {
     const control = button(t, id, { size: "sm", icon: "mods/delivery-radar/icons/" + icon + ".svg",

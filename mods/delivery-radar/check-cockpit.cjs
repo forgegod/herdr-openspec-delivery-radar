@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
-const { kit, find, texts, fixture, fleetData, trainFleet, inboxChildren } = require("./check-fixture.cjs");
+const { kit, find, texts, holding, fixture, fleetData, trainFleet, inboxChildren } = require("./check-fixture.cjs");
 
 test("full height board scrolls long fleets and releases its handle", async () => {
   const f = fixture(), data = fleetData();
@@ -19,10 +19,12 @@ test("full height board scrolls long fleets and releases its handle", async () =
   assert.equal(panel.style.track_scroll[0], handle);
   assert.ok(texts(panel).includes("This computer"));
   assert.ok(texts(panel).includes("Set up KVM"));
-  for (const id of ["delivery-local", "delivery-local-wiki-0"]) {
-    const chevron = find(panel, id).items.at(-1);
-    assert.deepEqual(chevron.style.size, [12]);
-    assert.match(chevron.kind, /chevron-down.svg$/);
+  for (const [id, chevron] of [
+    ["delivery-local", find(panel, "delivery-local").items.at(-1)],
+    ["delivery-local-wiki-0", find(panel, "delivery-local-wiki-0").items[0].items.at(-1)],
+  ]) {
+    assert.deepEqual(chevron.style.size, [12], id);
+    assert.match(chevron.kind, /chevron-down.svg$/, id);
   }
   f.context.window = Object.assign(() => ({ platform: "windows", active: true }), f.context.window);
   f.context.settings = () => ({ wsl: true });
@@ -274,8 +276,9 @@ for (const zoom of [1, 1.1]) test("scrolled column with trains, reveal, pin reor
   const children = inboxChildren(f.tree);
   const trains = find(f.tree, "cockpit-trains");
   assert.ok(children.includes(trains));
-  assert.deepEqual(trains.items.map(n => n.style.h[0]), [24, 56, 56, 76, 56]);
-  assert.equal(f.mod.trainsH, 268);
+  assert.deepEqual(trains.style.gap, [4]);
+  assert.deepEqual(trains.items.map(n => n.style.h[0]), [24, 76, 76, 76, 96]);
+  assert.equal(f.mod.trainsH, 364);
   f.event("cockpit-trains", "on_size_change", { height: 260 * zoom });
   f.render();
   assert.equal(f.mod.trainsH, 260);
@@ -324,11 +327,11 @@ for (const zoom of [1, 1.1]) test("scrolled column with trains, reveal, pin reor
   projects.find(p => p.project === "idle").train.state = "unverified";
   projects[0].project = "zulu";
   f.render();
-  assert.deepEqual(find(f.tree, "cockpit-trains").items.map(n => n.style.h[0]), [24, 56, 56, 76, 36, 24]);
-  assert.equal(f.mod.trainsH, 272);
+  assert.deepEqual(find(f.tree, "cockpit-trains").items.map(n => n.style.h[0]), [24, 76, 76, 76, 56, 24]);
+  assert.equal(f.mod.trainsH, 352);
   projects[1].train = projects[0].train;
   f.render();
-  assert.equal(f.mod.trainsH, 292);
+  assert.equal(f.mod.trainsH, 372);
   f.mod.cockpit.trains = "off";
   f.render();
   assert.equal(f.mod.trainsH, 0);
@@ -537,4 +540,104 @@ test("manifest advertises exactly the four cockpit commands", () => {
       title: "Delivery Radar: " + name, command: "delivery-radar." + name.toLowerCase(),
     })),
   });
+});
+
+for (const zoom of [1, 1.1]) test("Overview alerts, four-field Intake row, fallback click and exact compact heights at 300px zoom " + zoom, () => {
+  const theme = {
+    foreground: "#f3f4f6", muted: "#9196a1", dim: "#6b707b", border: "#272a31",
+    selected: "#272a32", hover: "#1e2026", blocked: "#f59e0b", working: "#eab308",
+    ansi1: "#f87171", accent: "#60a5fa",
+  };
+  const f = fixture({ theme: () => theme, settings: () => ({ zoom }), spaces: () => [] });
+  f.render();
+  f.event("delivery-radar-root", "on_size_change", { width: 300 * zoom, height: 640 * zoom });
+  const local = f.mod.delivery.hosts.get(null);
+  local.prefs.roots = ["/roots"];
+
+  const makeProject = (name, train, budget, inbox, lanes = { now: 0, next: 0, later: 0, parked: 0 }) => ({
+    project: name, lanes, inbox, train, budget,
+  });
+  const zeroInbox = { incoming: 0, pending: 0, held: 0, pending_notes: 0 };
+  const unknownInbox = { incoming: null, pending: 0, held: 0, pending_notes: 0 };
+  const posInbox = { incoming: 2, pending: 1, held: 0, pending_notes: 0 };
+  const idleTrain = { state: "idle", reason: "no-grant", paused: false, wave: null, max_waves: null, waves_remaining: null, deadline_ms: null };
+  const activeTrain = { state: "running", reason: "runner.lock", paused: false, wave: 2, max_waves: 5, waves_remaining: 3, deadline_ms: f.now + 60000 };
+  const healthyBudget = { paused: false, daily_usd: { used: 1.4, cap: null }, weekly_usd: { used: 4.25, cap: 25 }, signals: [] };
+
+  local.snapshot = {
+    schema_version: 1, observed_at_ms: 42, received_at_ms: f.now,
+    wikis: [{
+      vault: "/v", alias: "/v/team-wiki",
+      projects: [
+        makeProject("combined", activeTrain, healthyBudget, posInbox, { now: 2, next: 3, later: 1, parked: 0 }),
+        makeProject("activeOnly", { ...activeTrain, state: "held", reason: "" }, null, unknownInbox, { now: 0, next: 1, later: null, parked: 0 }),
+        makeProject("budgetOnly", idleTrain, { ...healthyBudget, paused: true }, zeroInbox),
+        makeProject("idleOnly", idleTrain, null, zeroInbox),
+      ],
+    }],
+    diagnostics: [],
+  };
+  f.mod.cockpit.trains = "all";
+  f.render();
+
+  assert.deepEqual(find(f.tree, "cockpit-delivery").style.accessibility_label, ["Delivery"]);
+  assert.equal(find(f.tree, "cockpit-trains-issues"), null);
+
+  // Order by attention: activeOnly (held=1), budgetOnly (budget.paused=2), combined (running=4), idleOnly (idle=7)
+  const trains = find(f.tree, "cockpit-trains");
+  assert.deepEqual(trains.items.map(n => n.style.h[0]), [24, 76, 76, 76, 56]);
+  assert.equal(f.mod.trainsH, 24 + (76 + 4) * 3 + (56 + 4));
+
+  // R1-03: verify unknown ("Intake —"), positive ("Intake 3"), and confirmed zero ("Intake 0") in 16px Overview brief row
+  const cardActive = find(f.tree, "cockpit-train-0");
+  const cardBudget = find(f.tree, "cockpit-train-1");
+  const cardCombined = find(f.tree, "cockpit-train-2");
+  const cardIdle = find(f.tree, "cockpit-train-3");
+
+  assert.ok(texts(cardActive).includes("Intake —"));
+  assert.equal(holding(cardActive, "Intake —").style.text_color[0], theme.muted);
+
+  assert.ok(texts(cardCombined).includes("Intake 3"));
+  assert.equal(holding(cardCombined, "Intake 3").style.text_color[0], theme.accent);
+  assert.equal(texts(cardCombined).at(-1), "Week $4.25 / $25.00");
+  assert.equal(holding(cardCombined, "Week $4.25 / $25.00").style.text_color[0], theme.dim);
+
+  assert.ok(texts(cardBudget).includes("Intake 0"));
+  assert.equal(holding(cardBudget, "Intake 0").style.text_color[0], theme.dim);
+  assert.ok(!texts(cardBudget).includes("No wave data"));
+  assert.equal(texts(cardBudget).at(-1), "Budget paused · Week $4.25 / $25.00");
+
+  assert.ok(texts(cardIdle).includes("Intake 0"));
+  assert.equal(holding(cardIdle, "Intake 0").style.text_color[0], theme.dim);
+  assert.ok(!texts(cardIdle).includes("No wave data"));
+
+  // Add an actionable diagnostic -> Delivery tab badge, Trains heading ⚠ 1 link, and +20px compact issue cue
+  local.snapshot.diagnostics.push({ vault: "/v", project: "activeOnly", field: "later", reason: "Missing lane" });
+  f.render();
+  const deliveryTab = find(f.tree, "cockpit-delivery");
+  assert.deepEqual(deliveryTab.style.accessibility_label, ["Delivery · 1 issue"]);
+  assert.ok(texts(deliveryTab).includes("1"));
+  assert.equal(holding(deliveryTab, "1").style.text_color[0], theme.blocked);
+
+  const headingIssue = find(f.tree, "cockpit-trains-issues");
+  assert.ok(headingIssue);
+  assert.equal(headingIssue.style.text_color[0], theme.blocked);
+  assert.deepEqual(find(f.tree, "cockpit-trains").items.map(n => n.style.h[0]), [24, 96, 76, 76, 56]);
+  assert.equal(f.mod.trainsH, 24 + (96 + 4) + (76 + 4) * 2 + (56 + 4));
+
+  // Host error -> Delivery tab and Trains heading switch tone to ansi1 and increment count
+  local.error = "Bearer secret_token /private/path";
+  f.render();
+  assert.deepEqual(find(f.tree, "cockpit-delivery").style.accessibility_label, ["Delivery · 2 issues"]);
+  assert.equal(holding(find(f.tree, "cockpit-delivery"), "2").style.text_color[0], theme.ansi1);
+  assert.equal(find(f.tree, "cockpit-trains-issues").style.text_color[0], theme.ansi1);
+  for (const n of kit.walk(f.tree))
+    assert.doesNotMatch([n.style.tooltip?.[0], ...n.items.filter(i => typeof i === "string")].join(" "), /secret_token|private/);
+
+  // Clicking Trains heading ⚠ link opens Delivery; unlinked Overview card fallback click also opens Delivery
+  f.event("cockpit-trains-issues", "on_click");
+  assert.equal(f.mod.cockpit.view, "delivery");
+  f.mod.selectView("overview", f.cx); f.render();
+  f.event("cockpit-train-3", "on_click");
+  assert.equal(f.mod.cockpit.view, "delivery");
 });

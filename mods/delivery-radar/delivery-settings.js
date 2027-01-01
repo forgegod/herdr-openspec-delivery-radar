@@ -59,10 +59,38 @@ export function settingsProblem(host, prefs) {
     return ["cliPath", "Enter the command or its full path without arguments."];
 }
 
+const missingCliText = "delivery-wiki not found · Check the command in Settings";
+
+export function cleanError(error) {
+  if (error == null || error === "") return "";
+  if (error === missingCliText) return missingCliText;
+  const text = String(error)
+    .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, " ")
+    .replace(/\p{Cc}+/gu, " ")
+    .trim();
+  if (!text) return "Delivery status check failed · Verify CLI tool settings and refresh.";
+  if (text === missingCliText) return missingCliText;
+  if (/timed?\s*out|\betimedout\b/i.test(text))
+    return "Timed out · Refresh or check the host connection.";
+  if (/invalid fleet-status response|\bjson\b|unexpected token|unexpected end/i.test(text))
+    return "Invalid fleet-status output · Upgrade delivery-wiki on this host and refresh.";
+  if (/\beacces\b|\beperm\b|permission denied|access is denied/i.test(text))
+    return "Permission denied running delivery-wiki · Check executable permissions and Settings.";
+  if (/\benoent\b|cannot find module|no such file|not found/i.test(text))
+    return "CLI dependency or path missing · Verify the CLI tool installation in Settings.";
+  if (/\beconnrefused\b|\behostunreach\b|\benetunreach\b|connection (?:refused|closed|reset)|\bssh\b/i.test(text))
+    return "Host connection failed · Check that the machine is reachable and retry.";
+  const status = /\bfleet-status failed \((\d{1,3})\)/i.exec(text);
+  const code = status ? Number(status[1]) : 0;
+  if (code >= 1 && code <= 255)
+    return "delivery-wiki exited with status " + code + " · Check the CLI configuration and refresh.";
+  return "Delivery status check failed · Verify CLI tool settings and refresh.";
+}
+
 function machineStatus(state) {
   if (!state.online) return "Offline";
   if (state.busy) return "Checking for wikis…";
-  if (state.error) return state.error.split(/[\r\n]/)[0];
+  if (state.error) return cleanError(state.error);
   if (!state.snapshot) return state.prefs.roots.length ? "Not checked yet" : "No folders selected";
   const count = state.snapshot.wikis.length;
   const minutes = Math.max(0, Math.floor((Date.now() - state.snapshot.received_at_ms) / 60000));

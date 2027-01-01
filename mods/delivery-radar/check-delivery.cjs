@@ -190,12 +190,19 @@ test("delivery cards and navigation share unambiguous in-memory links, including
   const wiki = "delivery-local-wiki-0", row = wiki + "-project-1";
   const header = find(f.tree, wiki);
   assert.deepEqual(texts(header), ["team-delivery-wiki", "2 projects", "Intake 7+", "1 issue"]);
-  assert.deepEqual(header.style.h, [28]);
+  assert.deepEqual(header.style.h, [40]);
   assert.match(header.style.tooltip[0], /Missing lane/);
   assert.ok(kit.walk(header).some(n => n.kind.endsWith("triangle-alert.svg")));
-  assert.ok(texts(find(f.tree, row)).includes("foo"));
-  assert.ok(texts(find(f.tree, row)).includes("Intake 4+ · Incoming —  Pending —  Held —  Notes 4"));
-  assert.deepEqual(texts(find(f.tree, row)).slice(-10, -2), ["Now", "1", "Next", "2", "Later", "—", "Parked", "0"]);
+  assert.equal(texts(find(f.tree, row))[0], "F");
+  assert.equal(texts(find(f.tree, row))[1], "foo");
+  const briefs = find(f.tree, row + "-briefs");
+  assert.deepEqual(texts(briefs), [
+    "Briefs", "1 in flight · 2 queued",
+    "Now", "1", "Next", "2", "Later", "—", "Parked", "0",
+    "Intake 4+", "Incoming —", "Pending —", "Held —", "Notes 4",
+  ]);
+  assert.ok(texts(find(f.tree, row)).some(s => s.includes("Other bus target")));
+  assert.ok(texts(find(f.tree, wiki + "-project-0")).some(s => s.includes("Missing lane")));
   assert.ok(kit.walk(find(f.tree, row)).some(n => n.style.tooltip?.[0].includes("Other bus target")));
   assert.ok(kit.walk(find(f.tree, wiki + "-project-0")).some(n => n.style.tooltip?.[0].includes("Missing lane")));
   f.event(row, "on_click");
@@ -338,40 +345,45 @@ test("delivery rows distinguish train state, pause, zero, unavailable values and
   const row = () => find(f.render(), "delivery-local-wiki-0-project-0");
   const tip = text => holding(row(), text).style.tooltip[0];
   assert.equal(tip("Running"), "runner.lock");
-  for (const label of ["Paused", "0", "0 of 10", "Budget paused", "Day $0.00 · no cap",
-    "Week $8.25 / $10.00", "weekly usd warning $8.25 / $10.00 82.5%", "daily runs paused 5 / 4 125%"])
-    assert.equal(tip(label).startsWith(label), true, label);
+  assert.equal(tip("Paused").startsWith("Paused"), true);
+  assert.equal(tip("Wave 0"), "Wave 0");
+  assert.equal(tip("0 of 10 left"), "0 of 10 · Less than 20% of waves remain");
+  const pausedSpend = "Budget paused · daily runs paused 5 / 4 125%";
+  assert.ok(texts(row()).includes(pausedSpend));
+  for (const part of [pausedSpend, "Day $0.00", "Week $8.25 / $10.00", "weekly usd warning $8.25 / $10.00 82.5%"])
+    assert.ok(tip(pausedSpend).includes(part), part);
   p.budget.signals.pop();
   assert.ok(!texts(row()).some(s => s.includes("runs")));
+  assert.ok(texts(row()).includes("Budget paused · weekly usd warning $8.25 / $10.00 82.5%"));
   p.train = { ...fleetData("unverified").wikis[0].projects[0].train, paused: null };
   p.budget = null;
   data.diagnostics = ["bus", "bindings", "records_root", "budget", "runner.lock", "train", "grant", "paused"]
     .map(field => ({ vault: "/vault", project: ["bus", "bindings"].includes(field) ? null : "wiki", field, reason: field }));
-  assert.equal(texts(row()).filter(s => s === "—").length, 4);
-  const source = tip => tip.split(" · ").at(-1);
-  assert.deepEqual(kit.walk(row()).filter(n => n.items.includes("—")).map(n => source(n.style.tooltip[0])),
-    ["grant", "grant", "The train reported no wall-time limit.", "bindings"]);
+  assert.ok(!texts(row()).includes("No budget data"));
+  assert.equal(find(row(), "delivery-local-wiki-0-project-0-waves"), null);
+  assert.equal(texts(row()).filter(s => s === "—").length, 1);
+  const source = s => s.split(" · ").at(-1);
+  assert.equal(source(tip("—")), "bindings");
   const [bindings] = data.diagnostics.splice(1, 1);
-  assert.equal(kit.walk(row()).filter(n => n.items.includes("—")).at(-1).style.tooltip[0], "Unavailable");
+  assert.equal(tip("—"), "Unavailable");
   data.diagnostics.splice(1, 0, bindings);
   assert.equal(source(tip("Unverified")), "grant");
   assert.equal(source(tip("Paused —")), "paused");
-  assert.equal(source(tip("No budget data")), "budget");
+  assert.ok(texts(row()).some(s => s.endsWith("budget")));
   data.diagnostics.pop();
   assert.equal(source(tip("Paused —")), "grant");
   p.train.reason = "grant";
   assert.equal(source(tip("Unverified")), "grant");
   p.train = null;
+  const titleUnknownTip = () => kit.walk(row()).filter(n => n.items.includes("—"))[0].style.tooltip[0];
   for (const expected of ["grant", "train", "runner.lock"]) {
-    assert.equal(source(tip("—")), expected);
+    assert.equal(source(titleUnknownTip()), expected);
     data.diagnostics.pop();
   }
   data.diagnostics.pop();
   for (const expected of ["records_root", "bindings", "Unavailable"]) {
-    for (const label of ["—", "Paused —", "No budget data"]) {
-      if (expected === "Unavailable" && label === "—") assert.match(tip(label), /grant\.json.*runner\.lock/);
-      else assert.equal(source(tip(label)), expected);
-    }
+    if (expected === "Unavailable") assert.match(titleUnknownTip(), /grant\.json.*runner\.lock/);
+    else assert.equal(source(titleUnknownTip()), expected);
     data.diagnostics.pop();
   }
 });
@@ -419,9 +431,9 @@ test("delivery ticks only for changed expanded clocks, resume after search and s
   }
   f.mod.inline.query = "foo"; f.render(); tick(2000, false);
   f.mod.inline.query = "";
-  assert.ok(texts(f.render()).includes("0m20s"));
+  assert.ok(texts(f.render()).includes("0m20s left"));
   tick(20000, true);
-  assert.ok(texts(f.render()).includes("0m00s"));
+  assert.ok(texts(f.render()).includes("0m00s left"));
   tick(1000, false);
   assert.equal(calls, 0);
 });
@@ -516,10 +528,12 @@ for (const sort of ["attention", "name"]) test("Overview caps across hosts and D
   const local = f.mod.delivery.hosts.get(null), remote = f.mod.delivery.hosts.get("KVM");
   local.snapshot = { ...fleetData(), wikis: [a, b] };
   remote.snapshot = { ...fleetData(), wikis: [c] };
-  const names = () => Array.from({ length: 4 }, (_, i) => texts(find(f.tree, "cockpit-train-" + i))[0]);
+  const monograms = () => Array.from({ length: 4 }, (_, i) => texts(find(f.tree, "cockpit-train-" + i))[0]);
+  const names = () => Array.from({ length: 4 }, (_, i) => texts(find(f.tree, "cockpit-train-" + i))[1]);
   for (const [mode, extra] of [["active", 2], ["all", 3]]) {
     f.mod.cockpit.trains = mode;
     f.render();
+    assert.deepEqual(monograms(), ["V", "Z", "E", "A"]);
     assert.deepEqual(names(), ["Victor", "Zulu", "Echo", "Alpha"]);
     assert.ok(texts(f.tree).includes("Show " + extra + " more in Delivery"));
     assert.deepEqual(Array.from(f.mod.deliveryClocks, entry => entry.wiki.vault), ["/c", "/a", "/b", "/a"]);
@@ -532,7 +546,9 @@ for (const sort of ["attention", "name"]) test("Overview caps across hosts and D
     ["remote-KVM-wiki-0", "Foxtrot", "Victor"]]) {
     const items = find(f.tree, "delivery-board").items;
     const start = items.findIndex(n => n.key === "delivery-" + id);
-    assert.equal(texts(items[start + 1])[0], sort === "name" ? first : urgent);
+    const expected = sort === "name" ? first : urgent;
+    assert.equal(texts(items[start + 1])[0], expected[0]);
+    assert.equal(texts(items[start + 1])[1], expected);
   }
   assert.equal(f.mod.deliveryClocks.length, 7);
   f.event("delivery-local-wiki-0", "on_click"); f.render();
@@ -549,8 +565,12 @@ test("compact wave facts, pause evidence, budget priorities, strip totals and fo
   Object.assign(p.train, { wave: 3, waves_remaining: 1, paused: null, deadline_ms: f.now + 245000 });
   data.diagnostics.push({ vault: "/vault", project: "wiki", field: "paused", reason: "Unknown grant" });
   const card = () => find(f.render(), "cockpit-train-0");
-  assert.deepEqual(texts(card()), ["wiki", "Running", "Paused —", "Wave 3", "1 of 10 left", "4m05s left",
-    "daily runs paused 5 / 4 125%"]);
+  assert.deepEqual(texts(card()), [
+    "W", "wiki", "Running", "Paused —",
+    "Lane directory missing. Verify the project briefs directory. · later · Missing lane",
+    "Now 1", "Next 2", "Later —", "Intake 3",
+    "Wave 3", "1 of 10 left", "4m05s left", "daily runs paused 5 / 4 125%",
+  ]);
   assert.match(holding(card(), "Paused —").style.tooltip[0], /regenerate.*Unknown grant$/);
   let stopped = 0;
   kit.fire(card(), "on_click", {}, { stop_propagation() { stopped++; } });
@@ -589,8 +609,8 @@ test("compact wave facts, pause evidence, budget priorities, strip totals and fo
   assert.equal(strip()[2], "0");
 });
 
-test("wave and budget gauges clamp independently and keep deadline and cap explanations", () => {
-  const f = fixture({ theme: () => ({ working: "#00ff00", blocked: "#ffff00", ansi1: "#ff0000" }) });
+test("wave gauge clamps on slim 3px bar while B1 single-line spend omits USD bars and keeps deadline and cap explanations", () => {
+  const f = fixture({ theme: () => ({ working: "#00ff00", blocked: "#ffff00", ansi1: "#ff0000", dim: "#777777" }) });
   const data = f.mod.delivery.hosts.get(null).snapshot = trainFleet(), p = data.wikis[0].projects[0];
   f.mod.selectView("delivery", f.cx);
   const id = "delivery-local-wiki-0-project-0";
@@ -599,18 +619,21 @@ test("wave and budget gauges clamp independently and keep deadline and cap expla
     [2, 10, "20%", "#00ff00"], [12, 10, "100%", "#00ff00"], [null, 10, "0%", "#00ff00"], [3, null, "0%", "#00ff00"]]) {
     Object.assign(p.train, { waves_remaining: left, max_waves: max });
     const bar = gauge("waves");
-    assert.deepEqual([bar.h[0], bar.w[0], bar.bg[0], bar.transition[0]], [4, width, color, "width"]);
+    assert.deepEqual([bar.h[0], bar.w[0], bar.bg[0], bar.transition[0]], [3, width, color, "width"]);
   }
-  assert.equal(gauge("weekly").w[0], "82.5%");
-  assert.equal(gauge("weekly").bg[0], "#ffff00");
-  assert.equal(holding(f.tree, "daily runs paused 5 / 4 125%").style.text_color[0], "#ff0000");
+  assert.equal(gauge("weekly"), undefined);
   assert.equal(gauge("daily"), undefined);
-  assert.match(holding(f.tree, "Day $0.00 · no cap").style.tooltip[0], /run cap/);
-  assert.equal(holding(f.tree, "0m00s").style.tooltip[0], new Date(0).toISOString());
+  assert.equal(holding(f.tree, "Budget paused · daily runs paused 5 / 4 125%").style.text_color[0], "#ff0000");
+  assert.equal(holding(f.tree, "0m00s left").style.tooltip[0], new Date(0).toISOString());
+  p.budget.paused = false;
+  p.budget.signals = [];
+  f.render();
+  const healthySpend = holding(f.tree, "Spend · Day $0.00 · Week $8.25 / $10.00");
+  assert.equal(healthySpend.style.text_color[0], "#777777");
+  assert.match(healthySpend.style.tooltip[0], /run cap/);
   p.train.deadline_ms = null;
-  p.budget.weekly_usd.used = 15;
-  assert.equal(gauge("weekly").w[0], "100%");
-  assert.ok(kit.walk(f.tree).some(n => n.style.tooltip?.[0] === "The train reported no wall-time limit."));
+  f.render();
+  assert.equal(holding(f.tree, "No wall limit").style.tooltip[0], "The train reported no wall-time limit.");
 });
 
 test("per-machine onboarding, local collapse recovery, errors and host-specific settings", () => {
@@ -663,7 +686,7 @@ test("per-machine onboarding, local collapse recovery, errors and host-specific 
     assert.ok(texts(f.tree).includes("delivery-wiki was not found on " + (state.host ?? "This computer")));
     assert.ok(find(f.tree, id + "-wiki-0"));
     state.error = "Timed out";
-    assert.ok(texts(f.render()).includes("Timed out"));
+    assert.ok(texts(f.render()).some(s => s.startsWith("Timed out · ")));
     assert.ok(find(f.tree, id + "-wiki-0"));
   }
 });
@@ -739,7 +762,8 @@ test("parsed interactive grants distinguish legacy ambiguity, failures and expli
     else {
       const row = find(f.tree, "delivery-local-wiki-0-project-0");
       assert.ok(holding(row, reason === handover ? "Unverified" : "Idle").style.tooltip[0].endsWith(reason));
-      assert.equal(holding(row, "No budget data").style.tooltip[0], "Unavailable");
+      assert.ok(!texts(row).includes("No budget data"));
+      if (reason === handover) assert.ok(texts(row).some(s => s.includes("Interactive handover without a grant")));
       for (const n of kit.walk(f.tree)) assert.doesNotMatch(n.style.tooltip?.[0] || "", /Grant missing|Invalid JSON/);
     }
   }
@@ -769,16 +793,22 @@ test("folded diagnostics retain each source, isolate vaults and prefer failures 
     host.snapshot = f.context.parseFleet(JSON.stringify(data));
     f.mod.cockpit.trains = "all";
     const compact = find(f.render(), "cockpit-train-1");
-    assert.match(holding(compact, "No wave data").style.tooltip[0], /Validate.*Invalid JSON.*handover-without-grant/);
+    assert.ok(!texts(compact).includes("No wave data"));
+    assert.match(holding(compact, "Unverified").style.tooltip[0], /Validate.*Invalid JSON.*handover-without-grant/);
+    assert.ok(texts(compact).some(s => reverse
+      ? /ownership.*incoming · Denied/.test(s)
+      : /Validate.*Invalid JSON.*handover-without-grant/.test(s)));
     assert.match(holding(compact, "Paused —").style.tooltip[0], /ownership.*Unreadable directory$/);
     f.mod.selectView("delivery", f.cx);
     const row = find(f.render(), "delivery-local-wiki-0-project-0");
-    assert.match(holding(row, "—").style.tooltip[0], /Validate.*Invalid JSON.*handover-without-grant/);
-    assert.match(holding(row, "No budget data").style.tooltip[0], /presence and size.*Missing or oversized record$/);
+    assert.ok(texts(row).some(s => /Validate.*Invalid JSON.*handover-without-grant/.test(s)));
+    assert.ok(texts(row).some(s => /presence and size.*Missing or oversized record$/.test(s)));
+    assert.ok(!texts(row).includes("No budget data"));
     assert.equal(f.context.deliveryReason(host.snapshot.diagnostics, wiki.vault, "foo", "held"), "Symlinked path");
     host.folded.add(wiki.vault);
     const header = find(f.render(), "delivery-local-wiki-0"), tip = header.style.tooltip[0];
     assert.ok(texts(header).includes("8 issues"));
+    assert.equal(find(f.tree, "delivery-local-wiki-0-project-0"), null);
     for (const [owner, field, reason] of failures) {
       const suffix = field === "unknown" ? "refresh. · Fleet status" : field + " · " + reason;
       assert.equal(tip.split("\n").filter(line => (!owner || line.startsWith(owner + " · ")) && line.endsWith(suffix)).length, 1);
@@ -788,7 +818,9 @@ test("folded diagnostics retain each source, isolate vaults and prefer failures 
     const empty = find(f.tree, "delivery-local-wiki-1");
     assert.ok(texts(empty).includes("1 issue"));
     assert.match(empty.style.tooltip[0], /Conflicting state/);
-    assert.match(holding(f.tree, "outside · Fleet diagnostic").style.tooltip[0], /ownership.*vault · Access denied/);
+    assert.ok(texts(f.tree).includes("outside · Fleet diagnostic"));
+    assert.ok(texts(f.tree).some(s => /ownership.*vault · Access denied/.test(s)));
+    assert.ok(kit.walk(f.tree).some(n => /outside · Fleet diagnostic · .*ownership.*vault · Access denied/.test(n.style.tooltip?.[0] || "")));
   }
 });
 
@@ -846,7 +878,7 @@ test("empty wiki headers show a safe alias and vault guidance", () => {
   assert.match(tip(), /^Wiki\n.*Validate.*bindings · Invalid JSON$/);
 });
 
-test("nine idle projects share one summary and cause while retaining badges and individual detail", () => {
+test("nine idle projects share one grouped inline summary while suppressing amber issue badges and keeping tooltip parity", () => {
   const f = fixture(), data = recordsFleet(9), [wiki] = data.wikis;
   wiki.projects[0].inbox = { incoming: 2, pending: null, held: 0, pending_notes: 4 };
   wiki.projects[1].inbox.incoming = null;
@@ -854,19 +886,25 @@ test("nine idle projects share one summary and cause while retaining badges and 
   const host = f.mod.delivery.hosts.get(null);
   host.snapshot = f.context.parseFleet(JSON.stringify(data));
   f.mod.selectView("delivery", f.cx);
+  const groupedLine = "9 projects (p0, p1, +7 more) · " + idleRecords;
   for (const folded of [false, true]) {
     if (folded) host.folded.add(wiki.vault);
     const header = find(f.render(), "delivery-local-wiki-0");
-    assert.ok(texts(header).includes("9 issues"));
+    assert.deepEqual(texts(header).filter(s => / issues?$/.test(s)), []);
     assert.ok(texts(header).includes("Intake 6+"));
     assert.equal(header.style.tooltip[0], [
       "vault", "9 projects · incoming 2+, pending —, held 0, pending_notes 4",
-      "9 projects (p0, p1, +7 more) · " + idleRecords,
+      groupedLine,
     ].join("\n"));
     if (!folded) {
+      assert.ok(texts(f.tree).includes(groupedLine));
       const row = find(f.tree, "delivery-local-wiki-0-project-8");
+      assert.ok(!texts(row).some(s => s.includes(idleRecords)));
       assert.ok(kit.walk(row).some(n => n.style.tooltip?.[0] ===
         "p8 · incoming 0, pending 0, held 0, pending_notes 0\np8 · " + idleRecords));
+    } else {
+      assert.ok(!texts(f.tree).includes(groupedLine));
+      assert.equal(find(f.tree, "delivery-local-wiki-0-project-8"), null);
     }
   }
 });
@@ -926,7 +964,7 @@ test("vault bindings failure overrides idle records in either diagnostic order",
     assert.equal(deliveryReason(diagnostics, wiki.vault, p.project, "pending_notes", undefined, p), failure.reason);
 });
 
-test("stronger records failures precede idle evidence in either order", () => {
+test("stronger records failures precede idle evidence in either order and count only actionable issues", () => {
   const f = fixture(), data = recordsFleet(1), [wiki] = data.wikis, [p] = wiki.projects;
   const [idle] = data.diagnostics;
   const reasons = ["Unsafe record permissions", "Redirected directory", "Grant project mismatch", "EACCES", "Invalid JSON"];
@@ -937,9 +975,13 @@ test("stronger records failures precede idle evidence in either order", () => {
     data.diagnostics = reverse ? [failure, idle] : [idle, failure];
     f.mod.delivery.hosts.get(null).snapshot = f.context.parseFleet(JSON.stringify(data));
     const header = find(f.render(), "delivery-local-wiki-0"), row = find(f.tree, "delivery-local-wiki-0-project-0");
-    assert.ok(texts(header).includes("2 issues"));
-    const advice = holding(row, "No budget data").style.tooltip[0];
-    assert.ok(advice.endsWith("records_root · " + reason));
+    assert.deepEqual(texts(header).filter(s => / issues?$/.test(s)), ["1 issue"]);
+    const rowStrings = texts(row);
+    const adviceIdx = rowStrings.findIndex(s => s.endsWith("records_root · " + reason));
+    const idleIdx = rowStrings.indexOf(idleRecords);
+    assert.ok(adviceIdx >= 0, reason);
+    assert.ok(idleIdx > adviceIdx, reason);
+    const advice = rowStrings[adviceIdx];
     assert.doesNotMatch(advice, /full\/path/);
     const detail = kit.walk(row).find(n => n.style.tooltip?.[0].includes("pending_notes")).style.tooltip[0];
     for (const tip of [header.style.tooltip[0], detail])
@@ -1093,11 +1135,14 @@ test("unmatched roots identify only safe basenames in labels and tooltips", () =
   f.render();
   assert.equal(texts(f.tree).filter(text => text === "Fleet diagnostic").length, unsafe.length);
   for (const label of [...safe.map(name => name + " · Fleet diagnostic"), "Fleet diagnostic"]) {
-    const tip = holding(f.tree, label).style.tooltip[0];
-    assert.ok(tip.startsWith(label + " · "));
-    assert.match(tip, /Select an existing directory.*root · Expected a directory$/);
-    assert.doesNotMatch(tip, /private|sensitive/);
+    assert.ok(texts(f.tree).includes(label));
+    const callout = kit.walk(f.tree).find(n => n.style.tooltip?.[0]?.startsWith(label + " · "));
+    assert.ok(callout, label);
+    assert.match(callout.style.tooltip[0], /Select an existing directory.*root · Expected a directory$/);
   }
+  assert.ok(texts(f.tree).some(s => /Select an existing directory.*root · Expected a directory$/.test(s)));
+  for (const n of kit.walk(f.tree))
+    assert.doesNotMatch([n.style.tooltip?.[0], ...n.items.filter(i => typeof i === "string")].join(" "), /private|sensitive/);
 });
 
 test("vault directory failures identify the wiki structure to restore", () => {
@@ -1119,4 +1164,280 @@ test("matched vault headers show invalid directory names and filter unknown diag
   assert.match(tip, /Foo Bar · .*project · invalid-name/);
   assert.equal(tip.split("Foo Bar").length, 2);
   assert.doesNotMatch(tip, /private|sensitive/);
+});
+
+test("cleanError and machineStatus map host failures fail-closed without leaking printable secrets or paths", () => {
+  let overlay;
+  const f = fixture({ openOverlay: spec => { overlay = spec; } });
+  const { cleanError, openSettings } = f.context;
+  const missing = vm.runInContext("missingCli", f.context);
+  assert.equal(cleanError(null), "");
+  assert.equal(cleanError(undefined), "");
+  assert.equal(cleanError(""), "");
+  assert.equal(cleanError(missing), missing);
+  assert.match(cleanError("\x1b[31m\x00   \x1b[0m"), /^Delivery status check failed · /);
+  assert.match(cleanError("Timed out at /private/secret"), /^Timed out · /);
+  assert.match(cleanError("ETIMEDOUT connecting to private.host"), /^Timed out · /);
+  assert.match(cleanError("Invalid fleet-status response: /private/vault"), /^Invalid fleet-status output · /);
+  assert.match(cleanError("SyntaxError: Unexpected token < in JSON at /Users/alice/secret"), /^Invalid fleet-status output · /);
+  assert.match(cleanError("EACCES: permission denied, open '/private/ghp_secret123456'"), /^Permission denied running delivery-wiki · /);
+  assert.match(cleanError("Cannot find module '/private/token=secret'"), /^CLI dependency or path missing · /);
+  assert.match(cleanError("ssh: connect to host private.internal: Connection refused"), /^Host connection failed · /);
+  assert.equal(cleanError("fleet-status failed (42) at /private/file"),
+    "delivery-wiki exited with status 42 · Check the CLI configuration and refresh.");
+  assert.match(cleanError("fleet-status failed (999)"), /^Delivery status check failed · /);
+
+  const local = f.mod.delivery.hosts.get(null);
+  local.prefs.roots = ["/r"];
+  for (const hostile of [
+    "Bearer secret_token_value /private/key.pem",
+    "ghp_0123456789abcdef0123456789abcdef at C:\\Users\\alice\\secret.json",
+    "sk-proj-0123456789abcdef \\\\private-server\\share\\token=secret",
+    "\x1b[31mFatal: /private/records/grant.json password=topsecret\x1b[0m\nsecond line",
+    "EACCES: /private/path Bearer topsecret",
+  ]) {
+    const cleaned = cleanError(hostile);
+    assert.ok(cleaned.length > 0);
+    assert.doesNotMatch(cleaned, /private|secret|alice|Bearer|ghp_|sk-proj|password|Users|key\.pem/i);
+    local.error = hostile;
+    openSettings(f.mod, null, f.cx);
+    const status = overlay.props.cockpitSettings.hosts.find(h => h.host === null).status;
+    assert.equal(status, cleaned);
+    assert.doesNotMatch(status, /private|secret|alice|Bearer|ghp_|sk-proj|password|Users|key\.pem/i);
+  }
+});
+
+test("owner-aware actionableIssue, deliveryAlerts, wikiInlineNotes, projectInlineNotes and supervisorTarget ambiguity", () => {
+  const f = fixture();
+  const {
+    idleRecordsMissing, actionableIssue, deliveryIssue, deliveryIntake,
+    deliveryAlerts, wikiInlineNotes, projectInlineNotes, compactTrainIssue, supervisorTarget,
+  } = f.context;
+
+  const data9 = recordsFleet(9), [wiki9] = data9.wikis;
+  for (let i = 0; i < 9; i++) {
+    assert.equal(idleRecordsMissing(data9.diagnostics[i], wiki9.projects[i]), true);
+    assert.equal(deliveryIssue(data9.diagnostics[i]), true);
+    assert.equal(actionableIssue(data9.diagnostics[i], wiki9.projects[i]), false);
+  }
+  assert.match(deliveryIntake(wiki9, data9.diagnostics, wiki9.projects, data9.diagnostics).tooltip,
+    /9 projects \(p0, p1, \+7 more\) · Idle · records missing/);
+
+  const notes9 = wikiInlineNotes(wiki9, data9.diagnostics);
+  assert.deepEqual(kit.plain(notes9.alerts), []);
+  assert.equal(notes9.idleSummary.length, 1);
+  assert.match(notes9.idleSummary[0], /^9 projects \(p0, p1, \+7 more\) · Idle · records missing/);
+  assert.equal(notes9.groupedIdle.size, 9);
+  assert.deepEqual(kit.plain(projectInlineNotes(wiki9, wiki9.projects[0], data9.diagnostics, true)),
+    { alerts: [], notes: [], crashed: false });
+
+  const data3 = recordsFleet(3), [wiki3] = data3.wikis;
+  const notes3 = wikiInlineNotes(wiki3, data3.diagnostics);
+  assert.deepEqual(kit.plain(notes3.idleSummary), []);
+  assert.equal(notes3.groupedIdle.size, 0);
+  const p3Notes = projectInlineNotes(wiki3, wiki3.projects[0], data3.diagnostics, false);
+  assert.deepEqual(kit.plain(p3Notes.alerts), []);
+  assert.equal(p3Notes.notes.length, 1);
+  assert.match(p3Notes.notes[0], /^Idle · records missing/);
+
+  const before = JSON.stringify(data3.diagnostics);
+  const mixed = [
+    data3.diagnostics[0],
+    { vault: wiki3.vault, project: "p0", field: "records_root", reason: "Unsafe record permissions" },
+    { vault: wiki3.vault, project: "p0", field: "records_root", reason: "Unsafe record permissions" },
+  ];
+  const p0Mixed = projectInlineNotes(wiki3, wiki3.projects[0], mixed, false);
+  assert.equal(p0Mixed.alerts.length, 1);
+  assert.match(p0Mixed.alerts[0], /0700.*0600.*Unsafe record permissions/);
+  assert.equal(p0Mixed.notes.length, 1);
+  assert.match(p0Mixed.notes[0], /^Idle · records missing/);
+  assert.equal(JSON.stringify(data3.diagnostics), before);
+  assert.deepEqual(kit.plain(compactTrainIssue(wiki3, wiki3.projects[0], mixed)),
+    { text: p0Mixed.alerts[0], crashed: false });
+
+  const crashedP = { ...wiki3.projects[0], train: { ...wiki3.projects[0].train, state: "crashed", reason: "open-claim" } };
+  assert.deepEqual(kit.plain(compactTrainIssue(wiki3, crashedP, [])), { text: "open-claim", crashed: true });
+  const crashedWithDiag = projectInlineNotes(wiki3, crashedP, [
+    { vault: wiki3.vault, project: "p0", field: "records_root", reason: "Unsafe record permissions" },
+  ]);
+  assert.equal(crashedWithDiag.alerts.length, 2);
+  assert.match(crashedWithDiag.alerts[0], /0700.*0600.*Unsafe record permissions/);
+  assert.equal(crashedWithDiag.alerts[1], "open-claim");
+
+  for (const unverifiedReason of [null, "no-grant"]) {
+    const unverifiedIdleP = {
+      ...wiki3.projects[0],
+      lanes: { ...wiki3.projects[0].lanes, now: 0 },
+      train: { ...wiki3.projects[0].train, state: "unverified", reason: unverifiedReason },
+    };
+    const idleDiag = [{ vault: wiki3.vault, project: "p0", field: "records_root", reason: "ENOENT" }];
+    const unverifiedIdle = projectInlineNotes(wiki3, unverifiedIdleP, idleDiag, false);
+    assert.equal(unverifiedIdle.alerts.length, 1);
+    assert.match(unverifiedIdle.alerts[0], /^Train status is unverified\./);
+    assert.doesNotMatch(unverifiedIdle.alerts[0], /^Idle · records missing/);
+    assert.equal(unverifiedIdle.notes.length, 1);
+    assert.match(unverifiedIdle.notes[0], /^Idle · records missing/);
+    const unverifiedGrouped = projectInlineNotes(wiki3, unverifiedIdleP, idleDiag, true);
+    assert.equal(unverifiedGrouped.alerts.length, 1);
+    assert.deepEqual(kit.plain(unverifiedGrouped.notes), []);
+  }
+
+  const handoverP = { ...wiki3.projects[0], train: { ...wiki3.projects[0].train, state: "unverified", reason: "handover-without-grant" } };
+  const handoverNotes = projectInlineNotes(wiki3, handoverP, []);
+  assert.deepEqual(kit.plain(handoverNotes.alerts), []);
+  assert.equal(handoverNotes.notes.length, 1);
+  assert.match(handoverNotes.notes[0], /Interactive handover without a grant/);
+  assert.equal(compactTrainIssue(wiki3, handoverP, []), null);
+
+  const local = f.mod.delivery.hosts.get(null), remote = f.mod.delivery.hosts.get("KVM");
+  local.prefs.roots = ["/r"];
+  local.snapshot = data9;
+  assert.deepEqual(kit.plain(deliveryAlerts(f.mod.delivery.hosts.values())), { issues: 0, hostError: false });
+  remote.prefs.roots = ["/r"];
+  remote.error = "Timed out";
+  remote.snapshot = fleetData();
+  assert.deepEqual(kit.plain(deliveryAlerts(f.mod.delivery.hosts.values())), { issues: 2, hostError: true });
+
+  const tiers = new Map([["p0", ["a1", "a2"]]]);
+  assert.equal(supervisorTarget(tiers, "p0", null).ambiguous, true);
+  assert.equal(supervisorTarget(new Map([["p0", ["a1"]]]), "p0", null).ambiguous, false);
+});
+
+test("Delivery cards enforce Brief-First hierarchy, crashed border, inline Supervisor hints and zero hostile host-error leaks", () => {
+  const theme = {
+    foreground: "#f3f4f6", muted: "#9196a1", dim: "#6b707b", border: "#272a31",
+    input: "#333741", raised: "#1d1f25", selected: "#272a32", hover: "#1e2026",
+    blocked: "#f59e0b", working: "#eab308", ansi1: "#f87171", accent: "#60a5fa",
+  };
+  let execCalls = 0;
+  const spaces = [{ id: "s1", name: "atlas", tabs: [], machine: null }];
+  const f = fixture({ theme: () => theme, spaces: () => spaces, exec: () => { execCalls++; } });
+  const local = f.mod.delivery.hosts.get(null);
+  local.prefs.roots = ["/r"];
+  local.snapshot = {
+    schema_version: 1, observed_at_ms: 42, received_at_ms: f.now,
+    wikis: [
+      {
+        vault: "/v1", alias: "/v1/team-wiki",
+        projects: [
+          {
+            project: "atlas",
+            lanes: { now: 2, next: 3, later: 5, parked: 0 },
+            inbox: { incoming: 1, pending: 2, held: 0, pending_notes: 0 },
+            train: { state: "crashed", reason: "open-claim", paused: false, wave: 4, max_waves: 10, waves_remaining: 1, deadline_ms: f.now + 60000 },
+            budget: { paused: false, daily_usd: { used: 1.4, cap: null }, weekly_usd: { used: 4.25, cap: 25 }, signals: [] },
+          },
+          {
+            project: "studio",
+            lanes: { now: 0, next: 0, later: 0, parked: 0 },
+            inbox: { incoming: 0, pending: 0, held: 0, pending_notes: 0 },
+            train: { state: "idle", reason: "no-grant", paused: false, wave: null, max_waves: null, waves_remaining: null, deadline_ms: null },
+            budget: null,
+          },
+        ],
+      },
+      { vault: "/v2", alias: "/v2/second-wiki", projects: [] },
+    ],
+    diagnostics: [
+      { vault: "/v1", project: null, field: "bindings", reason: "Unavailable bindings" },
+      { vault: "/v1", project: "studio", field: "records_root", reason: "ENOENT" },
+    ],
+  };
+
+  f.mod.selectView("delivery", f.cx);
+  f.render();
+
+  // Flat board gap(6), zero pt/pb, trailing h(8), mt(4) on second wiki only
+  assert.equal(f.context.deliveryCell, undefined);
+  const board = find(f.tree, "delivery-board");
+  assert.deepEqual(board.style.gap, [6]);
+  assert.equal(board.style.pt, undefined);
+  assert.equal(board.style.pb, undefined);
+  assert.deepEqual(board.items.at(-1).style.h, [8]);
+  assert.equal(find(board, "delivery-local-wiki-0").style.mt, undefined);
+  assert.deepEqual(find(board, "delivery-local-wiki-1").style.mt, [4]);
+
+  // Crashed card chrome: px(7) py(7) border(1) alpha(ansi1, "66"), hover bg without hover border_color
+  const atlasCard = find(board, "delivery-local-wiki-0-project-0");
+  assert.deepEqual([atlasCard.style.px[0], atlasCard.style.py[0], atlasCard.style.border[0]], [7, 7, 1]);
+  assert.equal(atlasCard.style.border_color[0], "#f8717166");
+  assert.equal(atlasCard.style.bg[0], "#f3f4f60a");
+  assert.equal(atlasCard.hoverStyle.bg[0], "#f3f4f612");
+  assert.equal(atlasCard.hoverStyle.border_color, undefined);
+
+  // Brief-First order on atlasCard: monogram + title -> crashed alert -> Briefs + pipeline -> Wave -> Spend -> Focus Supervisor
+  const atlasStrings = texts(atlasCard);
+  const idxTitle = atlasStrings.indexOf("atlas");
+  const idxAlert = atlasStrings.indexOf("open-claim");
+  const idxBriefs = atlasStrings.indexOf("Briefs");
+  const idxWave = atlasStrings.indexOf("Wave 4");
+  const idxSpend = atlasStrings.indexOf("Spend · Day $1.40 · Week $4.25 / $25.00");
+  const idxSup = atlasStrings.indexOf("Focus Supervisor");
+  assert.ok(idxTitle > 0 && idxAlert > idxTitle && idxBriefs > idxAlert && idxWave > idxBriefs && idxSpend > idxWave && idxSup > idxSpend);
+  const healthySpendEl = holding(atlasCard, "Spend · Day $1.40 · Week $4.25 / $25.00");
+  assert.deepEqual(healthySpendEl.style.min_w, [0]);
+  assert.deepEqual(healthySpendEl.style.truncate, []);
+
+  // quietBudget warning/paused branch also truncates on one line, and null waves_remaining with max_waves=10 renders "10 max" (not "10 max left")
+  const atlasRef = local.snapshot.wikis[0].projects[0];
+  const savedTrain = { ...atlasRef.train }, savedBudget = atlasRef.budget;
+  atlasRef.train = { ...savedTrain, waves_remaining: null, max_waves: 10 };
+  atlasRef.budget = {
+    ...savedBudget,
+    signals: [{ window: "weekly", metric: "usd", level: "warning", used: 21.5, cap: 25, percentage: 86 }],
+  };
+  f.render();
+  const maxOnlyAtlas = find(f.tree, "delivery-local-wiki-0-project-0");
+  assert.ok(texts(maxOnlyAtlas).includes("10 max"));
+  assert.ok(!texts(maxOnlyAtlas).includes("10 max left"));
+  const warnSpendText = "Spend warning · weekly usd warning $21.50 / $25.00 86%";
+  const warnSpendEl = holding(maxOnlyAtlas, warnSpendText);
+  assert.deepEqual(warnSpendEl.style.min_w, [0]);
+  assert.deepEqual(warnSpendEl.style.truncate, []);
+  atlasRef.train = savedTrain;
+  atlasRef.budget = savedBudget;
+  f.render();
+
+  // Proportional pipeline segments (2, 3, 5; parked=0 omitted)
+  const pipeline = find(atlasCard, "delivery-local-wiki-0-project-0-pipeline");
+  assert.deepEqual(pipeline.items.map(seg => seg.style.flex_grow[0]), [2, 3, 5]);
+
+  // Studio card: all-zero lanes omits pipeline bar, collapses intake to "Intake 0", omits Wave & Spend, shows unlinked Focus Supervisor inline reason in t.dim
+  const studioCard = find(board, "delivery-local-wiki-0-project-1");
+  assert.equal(studioCard.style.border_color[0], theme.border);
+  assert.equal(studioCard.handlers.on_click, undefined);
+  assert.equal(find(studioCard, "delivery-local-wiki-0-project-1-pipeline"), null);
+  assert.ok(texts(studioCard).includes("Intake 0"));
+  assert.equal(find(studioCard, "delivery-local-wiki-0-project-1-waves"), null);
+  const unlinkedReason = "No live Supervisor or unique matching space on this host";
+  assert.equal(holding(studioCard, unlinkedReason).style.text_color[0], theme.dim);
+
+  // Ambiguous live Supervisors render inline warning in t.blocked
+  for (const id of ["S1", "S2"]) {
+    f.add(id);
+    Object.assign(f.terms.at(-1), { machine: null, cwd: "/v1/projects/atlas", labels: { role: "supervisor" } });
+  }
+  f.render();
+  const ambiguousReason = "Multiple live Supervisors match this project";
+  const reloadedAtlas = find(f.tree, "delivery-local-wiki-0-project-0");
+  assert.equal(holding(reloadedAtlas, ambiguousReason).style.text_color[0], theme.blocked);
+
+  // Zero items_start() anywhere and zero background exec probes
+  for (const n of kit.walk(f.tree)) assert.equal(n.style.items_start, undefined);
+  assert.equal(execCalls, 0);
+
+  // Hostile printable secrets and paths in state.error never leak to board callouts or tooltips
+  for (const hostile of [
+    "Bearer super_secret_token /private/home/alice/id_rsa",
+    "C:\\Users\\alice\\ghp_0123456789abcdef0123456789abcdef",
+    "sk-proj-0123456789abcdef at \\\\private-host\\vault\\password=secret",
+  ]) {
+    local.error = hostile;
+    f.render();
+    for (const n of kit.walk(f.tree)) {
+      const combined = [n.style.tooltip?.[0], ...n.items.filter(i => typeof i === "string")].join(" ");
+      assert.doesNotMatch(combined, /super_secret_token|private|alice|id_rsa|ghp_|sk-proj|password|Users/i);
+    }
+    assert.ok(texts(f.tree).includes(f.context.cleanError(hostile)));
+  }
 });

@@ -4,7 +4,7 @@
 
 在 Herdr App 侧栏中，打开 **Overview**，先处理 **Needs you** 中受阻的 agent，再查看 **Trains** 和 **Working**。用 Search 查找 agent，按 Enter 打开。完成后可用 Settle 将它收起，有新工作时它会自动回到列表。
 
-![Delivery Radar 概览，含受阻的 agent、运行中的列车和工作区](preview.png)
+![Delivery Radar 双栏预览：Overview 与 Delivery 中的项目卡片、Brief 进度和内联诊断](preview.png)
 
 本项目是 [JinJieBeWater/herdr-t3-inbox](https://github.com/JinJieBeWater/herdr-t3-inbox) 的分支，采用 [Apache-2.0](LICENSE) 许可证。Settle 的设计灵感来自 [T3 Code](https://github.com/pingdotgg/t3code)。改动见 [NOTICE](NOTICE)。
 
@@ -12,7 +12,7 @@
 
 在目标主机安装 `delivery-wiki`。打开 **Settings**，用 **Search path** 添加搜索目录，用 **Search filter** 和 **Search depth** 限定范围。找不到命令时，在 **CLI tool** 指定可执行文件。点击 **Save and refresh**。
 
-在 **Delivery** 展开知识库，查看 **Wave**（当前波次）、**Waves left**（剩余波次）、**Time left**（剩余时间）、**Day** 和 **Week** 预算，以及 **Intake** 待处理总量。侧栏只读调用 `delivery-wiki fleet-status --json`，不会写入知识库或控制列车。
+在 **Delivery** 展开知识库，查看带边框和首字母徽标的项目卡片：顶部优先展示 **Briefs**（**Now**、**Next**、**Later**、**Parked** 计数格、按比例绘制的管线条与精简 **Intake** 标签），活动列车紧随单行 **Wave** 进度，有预算数据时底部仅显示一行静默 **Spend** 摘要。主机错误、需处理的诊断及 **Focus Supervisor** 禁用原因均直接内联写出，无需悬停；**Overview** 也会在 **Delivery** 标签、**Trains** 标题和紧凑列车卡片中同步显示 `⚠` 问题计数与 Brief 进度。侧栏只读调用 `delivery-wiki fleet-status --json`，不会写入知识库或控制列车。
 
 ## 折叠侧栏与命令面板
 

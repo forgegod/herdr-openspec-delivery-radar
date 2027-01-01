@@ -15,9 +15,13 @@ export function deliveryIssue(d) {
   return !(d.field === "train" && d.reason === "handover-without-grant");
 }
 
-function idleRecordsMissing(d, p) {
+export function idleRecordsMissing(d, p) {
   return p?.lanes?.now === 0 && d.field === "records_root" && d.reason === "ENOENT"
     && (d.severity == null || d.severity === "info");
+}
+
+export function actionableIssue(d, owner) {
+  return deliveryIssue(d) && !idleRecordsMissing(d, owner);
 }
 
 function deliveryEvidence(diagnostics, vault, project, field, p) {
@@ -356,6 +360,99 @@ export function deliveryFocus(model, state, wiki, project) {
   return () => { const { id } = spaces[0]; prepareSpace(id); run("space.select", { id }); };
 }
 
+export function deliveryAlerts(hosts) {
+  let issues = 0, hostError = false;
+  for (const state of hosts ?? []) {
+    if (!state?.prefs?.roots?.length) continue;
+    if (state.error) {
+      hostError = true;
+      issues++;
+    }
+    const snapshot = state.snapshot;
+    if (!snapshot) continue;
+    const vaults = new Map(snapshot.wikis.map(w => [w.vault, new Map(w.projects.map(p => [p.project, p]))]));
+    for (const d of snapshot.diagnostics) {
+      if (actionableIssue(d, vaults.get(d.vault)?.get(d.project))) issues++;
+    }
+  }
+  return { issues, hostError };
+}
+
+export function wikiInlineNotes(wiki, diagnostics = []) {
+  const owners = new Map(wiki.projects.map(p => [p.project, p]));
+  const unowned = [], idleBuckets = new Map();
+  for (const d of diagnostics) {
+    if (d.vault !== wiki.vault) continue;
+    const owner = owners.get(d.project);
+    if (!owner) {
+      if (deliveryIssue(d)) unowned.push(d);
+      continue;
+    }
+    if (!idleRecordsMissing(d, owner)) continue;
+    const severity = typeof d.severity === "string" ? d.severity.trim() : "";
+    const key = JSON.stringify([d.field, d.reason, severity]);
+    if (!idleBuckets.has(key)) idleBuckets.set(key, { owners: new Set(), items: [] });
+    const bucket = idleBuckets.get(key);
+    bucket.owners.add(d.project);
+    bucket.items.push(d);
+  }
+  const alerts = [...new Set(evidenceLines(unowned, owners))];
+  const groupedItems = [], groupedIdle = new Set();
+  for (const bucket of idleBuckets.values()) {
+    if (bucket.owners.size <= 3) continue;
+    for (const name of bucket.owners) groupedIdle.add(name);
+    groupedItems.push(...bucket.items);
+  }
+  const idleSummary = groupedItems.length ? [...new Set(evidenceLines(groupedItems, owners))] : [];
+  return { alerts, idleSummary, groupedIdle };
+}
+
+export function projectInlineNotes(wiki, p, diagnostics = [], skipGroupedIdle = false) {
+  const state = p.train?.state, reason = p.train?.reason;
+  const crashed = state === "crashed";
+  const alertSet = new Set(), noteSet = new Set();
+  const selectedTrain = state === "unverified"
+    ? deliveryEvidence(diagnostics, wiki.vault, p.project, "train", p)
+    : null;
+  let hasOwnTrainAlert = false;
+  for (const d of diagnostics) {
+    if (d.vault !== wiki.vault || d.project !== p.project) continue;
+    if (actionableIssue(d, p)) {
+      const extra = d === selectedTrain ? reason : undefined;
+      alertSet.add(deliveryAdvice(d, p, extra));
+      if (d === selectedTrain || ["grant", "train", "runner.lock", "records_root"].includes(d.field))
+        hasOwnTrainAlert = true;
+    } else if (idleRecordsMissing(d, p)) {
+      if (!skipGroupedIdle) noteSet.add(deliveryAdvice(d, p));
+    } else if (!deliveryIssue(d)) {
+      noteSet.add(deliveryAdvice(d, p));
+    }
+  }
+  if (state === "unverified" && !hasOwnTrainAlert) {
+    if (reason === "handover-without-grant" && (!selectedTrain || !actionableIssue(selectedTrain, p))) {
+      noteSet.add(deliveryAdvice({ field: "train", reason }));
+    } else if (selectedTrain && idleRecordsMissing(selectedTrain, p)) {
+      const ctx = trainContext(reason, true);
+      if (ctx) alertSet.add(ctx);
+    } else {
+      alertSet.add(deliveryExplanation(diagnostics, wiki.vault, p, "train"));
+    }
+  } else if (state === "crashed" || state === "held") {
+    const ctx = trainContext(reason, false);
+    if (ctx) alertSet.add(ctx);
+  } else if (state === "ended") {
+    const ctx = trainContext(reason, false);
+    if (ctx) noteSet.add(ctx);
+  }
+  for (const a of alertSet) noteSet.delete(a);
+  return { alerts: [...alertSet], notes: [...noteSet], crashed };
+}
+
+export function compactTrainIssue(wiki, p, diagnostics = []) {
+  const { alerts, crashed } = projectInlineNotes(wiki, p, diagnostics, true);
+  return alerts.length ? { text: alerts[0], crashed } : null;
+}
+
 export function supervisorTarget(tiers, project, fallback) {
   const targets = tiers?.get(project) ?? tiers?.get(null) ?? [];
   const ambiguous = targets.length > 1;
@@ -364,7 +461,7 @@ export function supervisorTarget(tiers, project, fallback) {
     : targets.length ? "Focus the live Supervisor"
     : fallback ? "No live Supervisor · Select the matching space"
     : "No live Supervisor or unique matching space on this host";
-  return { action, tip };
+  return { action, tip, ambiguous };
 }
 
 export function deliveryWaveWarning(train) {
